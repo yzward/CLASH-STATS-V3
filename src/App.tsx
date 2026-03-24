@@ -97,6 +97,7 @@ function AppContent() {
   const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'ROLES'>('ASSIGNMENTS');
   const [tournamentId, setTournamentId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [allTournaments, setAllTournaments] = useState<Tournament[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [currentMatch, setCurrentMatch] = useState<Match | null>(null);
@@ -326,12 +327,22 @@ function AppContent() {
     const tournamentsUnsubscribe = onSnapshot(
       collection(db, 'tournaments'),
       (snapshot) => {
+        const ts = snapshot.docs.map(doc => doc.data() as Tournament);
+        setAllTournaments(ts);
+        
         if (!snapshot.empty) {
-          // For now, we just take the first/latest tournament
-          const t = snapshot.docs[0].data() as Tournament;
-          setTournament(t);
-          // Pre-fill tournamentId if it's empty to make syncing easier
-          setTournamentId(prev => prev || t.url.split('/').pop() || t.id.toString());
+          // Try to find the currently selected tournament in the new list
+          setTournament(prev => {
+            if (prev) {
+              const updated = ts.find(t => t.id === prev.id);
+              if (updated) return updated;
+            }
+            // If none selected or not found, pick the first active one, or just the first one
+            const active = ts.find(t => t.status === 'active');
+            const t = active || ts[0];
+            setTournamentId(id => id || t.url.split('/').pop() || t.id.toString());
+            return t;
+          });
         }
       },
       (err) => handleFirestoreError(err, OperationType.LIST, 'tournaments')
@@ -447,6 +458,33 @@ function AppContent() {
     await signOut(auth);
   };
 
+  const handleCompleteTournament = async () => {
+    if (!tournament) return;
+    try {
+      await updateDoc(doc(db, 'tournaments', tournament.id.toString()), {
+        status: 'completed'
+      });
+      toast.success('Tournament Completed', {
+        description: `${tournament.name} has been marked as completed.`,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `tournaments/${tournament.id}`);
+    }
+  };
+
+  const handleActivateTournament = async (t: Tournament) => {
+    try {
+      await updateDoc(doc(db, 'tournaments', t.id.toString()), {
+        status: 'active'
+      });
+      toast.success('Tournament Activated', {
+        description: `${t.name} is now active.`,
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `tournaments/${t.id}`);
+    }
+  };
+
   const handleSync = async () => {
     let id = tournamentId.trim();
     // Extract ID if full URL is pasted
@@ -475,8 +513,9 @@ function AppContent() {
       // Also save to Firestore so referees can see it
       await setDoc(doc(db, 'tournaments', data.id.toString()), {
         ...data,
-        lastSynced: serverTimestamp()
-      });
+        lastSynced: serverTimestamp(),
+        status: 'active'
+      }, { merge: true });
     } catch (error: any) {
       console.error('Sync failed:', error);
       setSyncStatus('error');
@@ -708,6 +747,13 @@ function AppContent() {
   const handleFinishMatch = async () => {
     if (!currentMatch || !tournament || !user) return;
     
+    if (tournament.status === 'completed') {
+      toast.error('Tournament Completed', { 
+        description: 'This tournament is marked as completed. You cannot submit new results.' 
+      });
+      return;
+    }
+
     setIsFinishing(true);
     try {
       const winnerId = setsWon1 > setsWon2 ? currentMatch.player1_id : currentMatch.player2_id;
@@ -790,6 +836,13 @@ function AppContent() {
 
   const recordPoint = async (player: 1 | 2, type: MatchLog['pointType'], pts: number) => {
     if (!currentMatch || !tournament || !db || !user) return;
+
+    if (tournament.status === 'completed') {
+      toast.error('Tournament Completed', { 
+        description: 'This tournament is marked as completed. You cannot record new points.' 
+      });
+      return;
+    }
 
     // Check if match is already finished (needed sets won)
     if (setsWon1 >= currentSet || setsWon2 >= currentSet) return;
@@ -1257,8 +1310,15 @@ function AppContent() {
                 syncStatus === 'success' ? "bg-primary shadow-primary/50" : 
                 syncStatus === 'error' ? "bg-red-500 shadow-red-500/50" : "bg-muted-foreground shadow-muted-foreground/50"
               )} />
-              <span className="text-xs font-mono text-muted-foreground">
-                {tournament ? tournament.name.substring(0, 15) + '...' : 'Disconnected'}
+              <span className="text-xs font-mono text-muted-foreground flex items-center gap-2">
+                {tournament ? (
+                  <>
+                    <span className="truncate max-w-[120px]">{tournament.name}</span>
+                    {tournament.status === 'completed' && (
+                      <span className="bg-green-500/20 text-green-400 px-1.5 py-0.5 rounded text-[8px] font-black uppercase tracking-tighter shrink-0">COMPLETED</span>
+                    )}
+                  </>
+                ) : 'Disconnected'}
               </span>
             </div>
             <button 
@@ -1327,7 +1387,14 @@ function AppContent() {
                     </div>
                     <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6 md:gap-8">
                       <div>
-                        <h2 className="text-2xl md:text-4xl font-black text-white tracking-tighter mb-2 uppercase">Ref Dashboard</h2>
+                        <div className="flex flex-wrap items-center gap-4 mb-2">
+                          <h2 className="text-2xl md:text-4xl font-black text-white tracking-tighter uppercase">Ref Dashboard</h2>
+                          {tournament?.status === 'completed' && (
+                            <span className="bg-green-500/20 text-green-400 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border border-green-500/30">
+                              Tournament Completed
+                            </span>
+                          )}
+                        </div>
                         <p className="text-sm md:text-base text-muted-foreground font-medium">Manage your assignments and track performance.</p>
                       </div>
                       <button 
@@ -1354,8 +1421,19 @@ function AppContent() {
                         {availableMatches.map(m => (
                           <button 
                             key={m.id}
-                            onClick={() => assignMatch(m.id, user.uid)}
-                            className="bg-card p-5 rounded-2xl border border-border flex items-center justify-between hover:border-primary/50 transition-all group"
+                            onClick={() => {
+                              if (tournament?.status === 'completed') {
+                                toast.error('Tournament Completed', { 
+                                  description: 'You cannot grab matches from a completed tournament.' 
+                                });
+                                return;
+                              }
+                              assignMatch(m.id, user.uid);
+                            }}
+                            className={cn(
+                              "bg-card p-5 rounded-2xl border border-border flex items-center justify-between hover:border-primary/50 transition-all group",
+                              tournament?.status === 'completed' && "opacity-50 cursor-not-allowed grayscale"
+                            )}
                           >
                             <div className="flex items-center gap-4">
                               <div className="w-10 h-10 bg-background rounded-xl flex items-center justify-center border border-border group-hover:bg-primary/10 group-hover:border-primary/50 transition-all">
@@ -1836,28 +1914,87 @@ function AppContent() {
               {/* Ops Header */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
                 <div className="bg-card p-6 rounded-3xl border border-border shadow-xl">
-                  <div className="flex items-center gap-3 mb-6">
-                    <div className="p-2 bg-primary/20 rounded-lg">
-                      <LayoutDashboard className="text-yellow-400" size={20} />
+                  <div className="flex items-center justify-between mb-6">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-primary/20 rounded-lg">
+                        <LayoutDashboard className="text-yellow-400" size={20} />
+                      </div>
+                      <h3 className="text-lg font-bold text-white">Tournament Control</h3>
                     </div>
-                    <h3 className="text-lg font-bold text-white">Tournament Sync</h3>
+                    {tournament && (
+                      <span className={cn(
+                        "text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest",
+                        tournament.status === 'completed' ? "bg-green-500/10 text-green-400" : "bg-blue-500/10 text-blue-400"
+                      )}>
+                        {tournament.status || 'active'}
+                      </span>
+                    )}
                   </div>
-                  <div className="flex gap-2">
-                    <input 
-                      type="text"
-                      value={tournamentId}
-                      onChange={(e) => setTournamentId(e.target.value)}
-                      placeholder="Challonge ID"
-                      className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
-                    />
-                    <button 
-                      onClick={handleSync}
-                      disabled={isSyncing}
-                      className="bg-primary hover:bg-primary/80 disabled:opacity-50 text-white px-6 py-3 rounded-xl font-bold text-sm transition-all"
-                    >
-                      {isSyncing ? <RefreshCw className="animate-spin" size={18} /> : <RefreshCw size={18} />}
-                    </button>
+                  
+                  <div className="space-y-4">
+                    <div className="flex gap-2">
+                      <input 
+                        type="text"
+                        value={tournamentId}
+                        onChange={(e) => setTournamentId(e.target.value)}
+                        placeholder="Challonge ID or URL"
+                        className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+                      />
+                      <button 
+                        onClick={handleSync}
+                        disabled={isSyncing}
+                        className="bg-primary hover:bg-primary/80 disabled:opacity-50 text-white px-6 py-3 rounded-xl font-bold text-sm transition-all"
+                      >
+                        {isSyncing ? <RefreshCw className="animate-spin" size={18} /> : <RefreshCw size={18} />}
+                      </button>
+                    </div>
+
+                    {allTournaments.length > 0 && (
+                      <div className="relative">
+                        <select 
+                          value={tournament?.id || ''}
+                          onChange={(e) => {
+                            const selected = allTournaments.find(t => t.id.toString() === e.target.value);
+                            if (selected) {
+                              setTournament(selected);
+                              setTournamentId(selected.url.split('/').pop() || selected.id.toString());
+                            }
+                          }}
+                          className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 appearance-none text-white"
+                        >
+                          {allTournaments.map(t => (
+                            <option key={t.id} value={t.id}>
+                              {t.name} ({t.status || 'active'})
+                            </option>
+                          ))}
+                        </select>
+                        <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-muted-foreground">
+                          <Layout size={14} />
+                        </div>
+                      </div>
+                    )}
+
+                    {tournament && tournament.status !== 'completed' && (
+                      <button 
+                        onClick={handleCompleteTournament}
+                        className="w-full bg-green-500/10 hover:bg-green-500/20 text-green-500 border border-green-500/30 px-6 py-3 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2"
+                      >
+                        <CheckCircle2 size={16} />
+                        COMPLETE TOURNAMENT
+                      </button>
+                    )}
+
+                    {tournament && tournament.status === 'completed' && (
+                      <button 
+                        onClick={() => handleActivateTournament(tournament)}
+                        className="w-full bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 border border-blue-500/30 px-6 py-3 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2"
+                      >
+                        <RefreshCw size={16} />
+                        RE-ACTIVATE TOURNAMENT
+                      </button>
+                    )}
                   </div>
+
                   {syncStatus === 'error' && authError && (
                     <p className="mt-2 text-[10px] text-red-500 font-bold flex items-center gap-1">
                       <AlertCircle size={10} />

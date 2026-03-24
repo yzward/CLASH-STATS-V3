@@ -101,9 +101,14 @@
         "url": { "type": "string" },
         "participants": { "type": "array", "items": { "type": "object" } },
         "matches": { "type": "array", "items": { "type": "object" } },
-        "lastSynced": { "type": "string", "format": "date-time" }
+        "lastSynced": { "type": "string", "format": "date-time" },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed"],
+          "description": "The current status of the tournament."
+        }
       },
-      "required": ["id", "name", "url", "participants", "matches"]
+      "required": ["id", "name", "url", "participants", "matches", "status"]
     },
     "CustomRole": {
       "title": "CustomRole",

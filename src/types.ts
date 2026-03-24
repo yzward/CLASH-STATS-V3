@@ -22,6 +22,7 @@ export interface Tournament {
   tournament_type: string;
   participants: Participant[];
   matches: Match[];
+  status?: 'active' | 'completed';
 }
 
 export interface MatchLog {
