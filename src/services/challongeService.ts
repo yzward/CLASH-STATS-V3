@@ -23,37 +23,48 @@ async function fetchFromBackend(endpoint: string, options: RequestInit = {}) {
 }
 
 export async function syncTournament(tournamentId: string): Promise<Tournament> {
-  try {
-    const url = `tournaments/${tournamentId}?include_participants=1&include_matches=1`;
-    const result = await fetchFromBackend(url);
-    
-    if (result && result.tournament) {
-      const t = result.tournament;
-      return {
-        id: t.id,
-        name: t.name,
-        url: t.url,
-        tournament_type: t.tournament_type,
-        participants: t.participants.map((p: any) => ({
-          id: p.participant.id,
-          name: p.participant.display_name || p.participant.name,
-        })),
-        matches: t.matches.map((m: any) => ({
-          id: m.match.id,
-          player1_id: m.match.player1_id,
-          player2_id: m.match.player2_id,
-          state: m.match.state,
-          suggested_play_order: m.match.suggested_play_order,
-          round: m.match.round,
-          group_id: m.match.group_id,
-        })),
-      };
+  // Try both variations (direct and gsnz- prefixed) if the ID doesn't already have a prefix
+  const ids = tournamentId.includes('-') ? [tournamentId] : [tournamentId, `gsnz-${tournamentId}`];
+  let lastError: any = null;
+
+  for (const id of ids) {
+    try {
+      const url = `tournaments/${id}?include_participants=1&include_matches=1`;
+      const result = await fetchFromBackend(url);
+      
+      if (result && result.tournament) {
+        const t = result.tournament;
+        return {
+          id: t.id,
+          name: t.name,
+          url: t.url,
+          tournament_type: t.tournament_type,
+          participants: t.participants.map((p: any) => ({
+            id: p.participant.id,
+            name: p.participant.display_name || p.participant.name,
+          })),
+          matches: t.matches.map((m: any) => ({
+            id: m.match.id,
+            player1_id: m.match.player1_id,
+            player2_id: m.match.player2_id,
+            state: m.match.state,
+            suggested_play_order: m.match.suggested_play_order,
+            round: m.match.round,
+            group_id: m.match.group_id,
+          })),
+        };
+      }
+    } catch (e: any) {
+      lastError = e;
+      // If it's a 404, we continue to try the next ID variation
+      // Otherwise, we might want to stop (e.g., 401 Unauthorized)
+      if (e.message && !e.message.includes('404')) {
+        break;
+      }
     }
-  } catch (e) {
-    throw e;
   }
 
-  throw new Error('Tournament not found');
+  throw lastError || new Error('Tournament not found');
 }
 
 export async function updateMatchResult(tournamentId: string | number, matchId: string | number, score1: number, score2: number, winnerId: number): Promise<void> {

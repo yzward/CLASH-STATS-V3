@@ -489,7 +489,22 @@ function AppContent() {
     let id = tournamentId.trim();
     // Extract ID if full URL is pasted
     if (id.includes('challonge.com/')) {
-      id = id.split('challonge.com/').pop()?.split('?')[0] || id;
+      try {
+        const urlStr = id.startsWith('http') ? id : `https://${id}`;
+        const url = new URL(urlStr);
+        const hostname = url.hostname;
+        const pathname = url.pathname.replace(/^\/|\/$/g, '').split('/')[0]; // Get first part of path
+        const subdomain = hostname.split('.challonge.com')[0];
+        
+        if (subdomain && subdomain !== 'www' && subdomain !== hostname) {
+          id = `${subdomain}-${pathname}`;
+        } else {
+          id = pathname;
+        }
+      } catch (e) {
+        // Fallback to simple split if URL parsing fails
+        id = id.split('challonge.com/').pop()?.split('?')[0] || id;
+      }
     }
     
     if (!id) return;
