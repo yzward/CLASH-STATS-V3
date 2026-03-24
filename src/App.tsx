@@ -28,6 +28,8 @@ import {
   Plus,
   Clock,
   Layout,
+  X,
+  ChevronRight,
   Target,
   Flag,
   ShieldCheck,
@@ -96,9 +98,11 @@ function AppContent() {
   const [viewMode, setViewMode] = useState<ViewMode>('REF');
   const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'ROLES'>('ASSIGNMENTS');
   const [tournamentId, setTournamentId] = useState('');
+  const [communityId, setCommunityId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [allTournaments, setAllTournaments] = useState<Tournament[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [syncProgress, setSyncProgress] = useState<string>('');
   const [syncStatus, setSyncStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [currentMatch, setCurrentMatch] = useState<Match | null>(null);
   const [matchLogs, setMatchLogs] = useState<MatchLog[]>([]);
@@ -487,6 +491,8 @@ function AppContent() {
 
   const handleSync = async () => {
     let id = tournamentId.trim();
+    let community = communityId.trim();
+    
     // Extract ID if full URL is pasted
     if (id.includes('challonge.com/')) {
       try {
@@ -498,10 +504,12 @@ function AppContent() {
         
         if (subdomain && subdomain !== 'www' && subdomain !== 'challonge') {
           // Case: [community].challonge.com/[tournament id]
-          id = `${subdomain}-${parts[0]}`;
+          id = parts[0];
+          community = community || subdomain; // Use subdomain from URL if community box is empty
         } else if (parts.length > 1 && (url.hostname === 'challonge.com' || url.hostname === 'www.challonge.com')) {
           // Case: challonge.com/[community]/[tournament id]
-          id = `${parts[0]}-${parts[1]}`;
+          id = parts[1];
+          community = community || parts[0];
         } else {
           // Case: challonge.com/[tournament id]
           id = parts[0];
@@ -511,13 +519,22 @@ function AppContent() {
         id = id.split('challonge.com/').pop()?.split('?')[0] || id;
       }
     }
+
+    // If community is provided, prefix the ID for the API call
+    if (community && !id.startsWith(`${community}-`)) {
+      id = `${community}-${id}`;
+    }
+    
+    console.log('Syncing tournament with ID:', id);
     
     if (!id) return;
     setIsSyncing(true);
+    setSyncProgress('Initializing sync...');
     setSyncStatus('idle');
     setAuthError(null); // Reuse authError for sync errors or add a new one
     try {
       // Reset pending assignments and unaccepted assignments
+      setSyncProgress('Cleaning up pending assignments...');
       setPendingAssignments({});
       const grabbedAssignments = assignments.filter(a => a.status === 'grabbed');
       for (const a of grabbedAssignments) {
@@ -526,16 +543,22 @@ function AppContent() {
         }
       }
 
+      setSyncProgress('Fetching tournament data from Challonge...');
       const data = await syncTournament(id);
+      
+      setSyncProgress('Processing participants and matches...');
       setTournament(data);
       setSyncStatus('success');
       
+      setSyncProgress('Saving to database...');
       // Also save to Firestore so referees can see it
       await setDoc(doc(db, 'tournaments', data.id.toString()), {
         ...data,
         lastSynced: serverTimestamp(),
         status: 'active'
       }, { merge: true });
+      
+      setSyncProgress('Sync complete!');
     } catch (error: any) {
       console.error('Sync failed:', error);
       setSyncStatus('error');
@@ -550,6 +573,29 @@ function AppContent() {
       setAuthError(msg); // Show in UI
     } finally {
       setIsSyncing(false);
+    }
+  };
+
+  const handleDeleteTournament = async (tId: number) => {
+    if (!window.confirm('Are you sure you want to delete this tournament from the list? This will not delete it from Challonge.')) {
+      return;
+    }
+    
+    try {
+      // Clear the current selection first to ensure UI updates immediately
+      if (tournament?.id === tId) {
+        setTournament(null);
+        setTournamentId('');
+        setCommunityId('');
+      }
+      
+      await deleteDoc(doc(db, 'tournaments', tId.toString()));
+      
+      toast.success('Tournament Removed', {
+        description: 'Tournament has been removed from the local list.',
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `tournaments/${tId}`);
     }
   };
 
@@ -830,7 +876,7 @@ function AppContent() {
 
   const getPlayerName = (id: number | null) => {
     if (!id) return 'TBD';
-    const p = tournament?.participants.find(p => p.id === id);
+    const p = tournament?.participants.find(p => p.id === id || p.group_player_ids?.includes(id));
     return p ? p.name : `Player ${id}`;
   };
 
@@ -1206,7 +1252,7 @@ function AppContent() {
             <Logo className="w-48 h-auto text-white" />
           </div>
           <h1 className="text-3xl font-black text-white text-center mb-2 tracking-tight">CLASH STATS PRO</h1>
-          <p className="text-muted-foreground text-center mb-10 text-sm">Auckland Beyblade Open Management</p>
+          <p className="text-muted-foreground text-center mb-10 text-sm">Tournament Manager</p>
           
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
@@ -1639,10 +1685,10 @@ function AppContent() {
                       </div>
 
                       {/* Main Scorer Container */}
-                      <div className="relative flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 min-h-0 px-2 sm:px-0">
+                      <div className="relative flex-1 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-3 min-h-0 px-2 sm:px-0">
                         {/* Player 1 Side (Left) */}
                         <div className={cn(
-                          "relative bg-card rounded-2xl sm:rounded-[24px] border border-border p-2 sm:p-3 overflow-hidden transition-all duration-500 flex flex-col justify-center min-h-0",
+                          "relative bg-card rounded-2xl sm:rounded-[24px] border border-border p-3 sm:p-4 overflow-hidden transition-all duration-500 flex flex-col justify-center min-h-0",
                           (isSwapped ? score2 : score1) >= 5 ? "ring-2 sm:ring-4 ring-primary/50" : ""
                         )}>
                           {/* Background Large Score */}
@@ -1650,40 +1696,32 @@ function AppContent() {
                             <span className="text-[100px] sm:text-[120px] font-black leading-none">{isSwapped ? score2 : score1}</span>
                           </div>
 
-                          <div className="relative z-10 flex flex-col h-full justify-between gap-1 sm:gap-2">
+                          <div className="relative z-10 flex flex-col h-full justify-between gap-2 sm:gap-4">
                             {/* Player Info */}
-                            <div className="flex items-center justify-between gap-1 sm:gap-1.5">
-                              <div className="bg-background/80 backdrop-blur-sm px-2 py-1 sm:px-2 sm:py-1 rounded-lg sm:rounded-xl border border-border flex items-center gap-1.5 sm:gap-2 overflow-hidden">
-                                  <span className="text-[10px] sm:text-[11px] font-black text-white uppercase tracking-tight truncate max-w-[60px] sm:max-w-[80px]">
+                            <div className="flex items-center justify-between gap-2 sm:gap-3">
+                              <div className="bg-background/80 backdrop-blur-sm px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border flex items-center gap-2 sm:gap-3 overflow-hidden">
+                                  <span className="text-[11px] sm:text-[13px] font-black text-white uppercase tracking-tight truncate max-w-[80px] sm:max-w-[120px]">
                                   {getPlayerName(isSwapped ? currentMatch.player2_id : currentMatch.player1_id)}
                                 </span>
-                                <div className="flex gap-0.5 shrink-0">
-                                  {[...Array(pointCap)].map((_, i) => (
-                                    <div key={i} className={cn(
-                                      "w-1 sm:w-1.25 h-1 sm:h-1.25 rounded-full",
-                                      i < (isSwapped ? score2 : score1) ? "bg-primary" : "bg-border/50"
-                                    )} />
-                                  ))}
-                                </div>
                               </div>
                               
                               {/* Warning Indicator */}
-                              <div className="flex items-center gap-1 sm:gap-1.5">
-                                <div className="flex gap-0.5 sm:gap-0.5">
+                              <div className="flex items-center gap-1.5 sm:gap-2">
+                                <div className="flex gap-1 sm:gap-1">
                                   {[...Array(3)].map((_, i) => (
                                     <div key={i} className={cn(
-                                      "w-1 h-1 sm:w-1.25 sm:h-1.25 rounded-full border border-amber-500/30",
+                                      "w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full border border-amber-500/30",
                                       i < (isSwapped ? warning2 : warning1) ? "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.5)]" : "bg-transparent"
                                     )} />
                                   ))}
                                 </div>
-                                <span className="text-[6px] sm:text-[7px] font-black text-amber-500 uppercase tracking-widest">WRN</span>
+                                <span className="text-[7px] sm:text-[8px] font-black text-amber-500 uppercase tracking-widest">WRN</span>
                               </div>
                             </div>
 
                             {/* Score and Main Actions */}
-                            <div className="flex items-center justify-between gap-2 sm:gap-2">
-                              <div className="grid grid-cols-3 gap-1 sm:gap-1">
+                            <div className="flex items-center justify-between gap-4 sm:gap-6">
+                              <div className="grid grid-cols-3 gap-1.5 sm:gap-2 flex-[1.5]">
                                 <ScoreButton label="EXT" pts={3} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Xtreme', 3)} />
                                 <ScoreButton label="OVR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Over', 2)} />
                                 <ScoreButton 
@@ -1703,38 +1741,62 @@ function AppContent() {
                                   className="bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20"
                                 />
                               </div>
-                              <div className="flex-1 flex flex-col items-center justify-center gap-1 sm:gap-1">
-                                <div className="flex flex-col items-center">
-                                  <span className={cn(
-                                    "text-5xl sm:text-6xl font-black tabular-nums transition-all duration-500",
-                                    (isSwapped ? score2 : score1) >= pointCap ? "text-primary scale-110 drop-shadow-[0_0_20px_rgba(168,85,247,0.4)]" : "text-white"
-                                  )}>
-                                    {isSwapped ? score2 : score1}
-                                  </span>
-                                  <div className="flex gap-1 mt-1">
-                                    {currentSet > 1 && [...Array(currentSet)].map((_, i) => (
-                                      <motion.div
-                                        key={i}
-                                        initial={false}
-                                        animate={{ 
-                                          scale: i < (isSwapped ? setsWon2 : setsWon1) ? [1, 1.2, 1] : 1,
-                                          opacity: i < (isSwapped ? setsWon2 : setsWon1) ? 1 : 0.3
-                                        }}
-                                        transition={{ duration: 0.3 }}
-                                      >
-                                        <Heart 
-                                          size={14} 
-                                          className={cn(
-                                            "transition-all duration-300",
-                                            i < (isSwapped ? setsWon2 : setsWon1) 
-                                              ? "fill-primary text-primary drop-shadow-[0_0_8px_rgba(var(--primary),0.6)]" 
-                                              : "text-muted-foreground fill-transparent"
-                                          )} 
-                                        />
-                                      </motion.div>
-                                    ))}
-                                  </div>
+                              <div className="flex-1 flex flex-col items-center justify-center">
+                                <span className={cn(
+                                  "text-6xl sm:text-7xl md:text-8xl font-black tabular-nums transition-all duration-500",
+                                  (isSwapped ? score2 : score1) >= pointCap ? "text-primary scale-110 drop-shadow-[0_0_20px_rgba(168,85,247,0.4)]" : "text-white"
+                                )}>
+                                  {isSwapped ? score2 : score1}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Bottom Info: SET Control & Sets Won */}
+                            <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-border/50">
+                              {/* SET Control - Left Side */}
+                              <div className="flex items-center gap-2 bg-background/60 px-2 py-1 rounded-xl border border-border shadow-sm">
+                                <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mr-1">Sets</span>
+                                <button 
+                                  onClick={() => handleSetCurrentSet(Math.max(1, currentSet - 1))}
+                                  className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-primary/50 transition-colors"
+                                >
+                                  -
+                                </button>
+                                <span className="text-sm font-black text-white w-4 text-center">{currentSet}</span>
+                                <button 
+                                  onClick={() => handleSetCurrentSet(currentSet + 1)}
+                                  className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-primary/50 transition-colors"
+                                >
+                                  +
+                                </button>
+                              </div>
+
+                              {/* Sets Won - Right Side */}
+                              <div className="flex items-center gap-2 flex-row-reverse">
+                                <div className="flex gap-1">
+                                  {maxSets > 0 && [...Array(maxSets)].map((_, i) => (
+                                    <motion.div
+                                      key={i}
+                                      initial={false}
+                                      animate={{ 
+                                        scale: i < (isSwapped ? setsWon2 : setsWon1) ? [1, 1.2, 1] : 1,
+                                        opacity: i < (isSwapped ? setsWon2 : setsWon1) ? 1 : 0.2
+                                      }}
+                                      transition={{ duration: 0.3 }}
+                                    >
+                                      <Heart 
+                                        size={14} 
+                                        className={cn(
+                                          "transition-all duration-300",
+                                          i < (isSwapped ? setsWon2 : setsWon1) 
+                                            ? "fill-primary text-primary" 
+                                            : "text-muted-foreground fill-transparent"
+                                        )} 
+                                      />
+                                    </motion.div>
+                                  ))}
                                 </div>
+                                <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Sets Won</span>
                               </div>
                             </div>
                           </div>
@@ -1742,7 +1804,7 @@ function AppContent() {
 
                         {/* Player 2 Side (Right) */}
                         <div className={cn(
-                          "relative bg-card rounded-2xl sm:rounded-[24px] border border-border p-2 sm:p-3 overflow-hidden transition-all duration-500 flex flex-col justify-center min-h-0",
+                          "relative bg-card rounded-2xl sm:rounded-[24px] border border-border p-3 sm:p-4 overflow-hidden transition-all duration-500 flex flex-col justify-center min-h-0",
                           (isSwapped ? score1 : score2) >= pointCap ? "ring-2 sm:ring-4 ring-red-500/50" : ""
                         )}>
                           {/* Background Large Score */}
@@ -1750,40 +1812,32 @@ function AppContent() {
                             <span className="text-[100px] sm:text-[120px] font-black leading-none">{isSwapped ? score1 : score2}</span>
                           </div>
 
-                          <div className="relative z-10 flex flex-col h-full justify-between gap-1 sm:gap-2">
+                          <div className="relative z-10 flex flex-col h-full justify-between gap-2 sm:gap-4">
                             {/* Player Info */}
-                            <div className="flex items-center justify-between gap-1 sm:gap-1.5 flex-row-reverse">
-                              <div className="bg-background/80 backdrop-blur-sm px-2 py-1 sm:px-2 sm:py-1 rounded-lg sm:rounded-xl border border-border flex items-center gap-1.5 sm:gap-2 overflow-hidden">
-                                <div className="flex gap-0.5 shrink-0">
-                                  {[...Array(pointCap)].map((_, i) => (
-                                    <div key={i} className={cn(
-                                      "w-1 sm:w-1.25 h-1 sm:h-1.25 rounded-full",
-                                      i < (isSwapped ? score1 : score2) ? "bg-red-500" : "bg-border/50"
-                                    )} />
-                                  ))}
-                                </div>
-                                <span className="text-[10px] sm:text-[11px] font-black text-white uppercase tracking-tight truncate max-w-[60px] sm:max-w-[80px]">
+                            <div className="flex items-center justify-between gap-2 sm:gap-3 flex-row-reverse">
+                              <div className="bg-background/80 backdrop-blur-sm px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border flex items-center gap-2 sm:gap-3 overflow-hidden">
+                                <span className="text-[11px] sm:text-[13px] font-black text-white uppercase tracking-tight truncate max-w-[80px] sm:max-w-[120px]">
                                   {getPlayerName(isSwapped ? currentMatch.player1_id : currentMatch.player2_id)}
                                 </span>
                               </div>
 
                               {/* Warning Indicator */}
-                              <div className="flex items-center gap-1 sm:gap-1.5 flex-row-reverse">
-                                <div className="flex gap-0.5 sm:gap-0.5">
+                              <div className="flex items-center gap-1.5 sm:gap-2 flex-row-reverse">
+                                <div className="flex gap-1 sm:gap-1">
                                   {[...Array(3)].map((_, i) => (
                                     <div key={i} className={cn(
-                                      "w-1 h-1 sm:w-1.25 sm:h-1.25 rounded-full border border-amber-500/30",
+                                      "w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full border border-amber-500/30",
                                       i < (isSwapped ? warning1 : warning2) ? "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.5)]" : "bg-transparent"
                                     )} />
                                   ))}
                                 </div>
-                                <span className="text-[6px] sm:text-[7px] font-black text-amber-500 uppercase tracking-widest">WRN</span>
+                                <span className="text-[7px] sm:text-[8px] font-black text-amber-500 uppercase tracking-widest">WRN</span>
                               </div>
                             </div>
 
                             {/* Score and Main Actions */}
-                            <div className="flex items-center justify-between gap-2 sm:gap-2 flex-row-reverse">
-                              <div className="grid grid-cols-3 gap-1 sm:gap-1">
+                            <div className="flex items-center justify-between gap-4 sm:gap-6 flex-row-reverse">
+                              <div className="grid grid-cols-3 gap-1.5 sm:gap-2 flex-[1.5]">
                                 <ScoreButton 
                                   label="WRN" 
                                   pts={0} 
@@ -1803,87 +1857,73 @@ function AppContent() {
                                 <ScoreButton label="SPN" pts={1} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Spin', 1)} />
                                 <ScoreButton label="BUR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Burst', 2)} />
                               </div>
-                              <div className="flex-1 flex flex-col items-center justify-center gap-1 sm:gap-1">
-                                <div className="flex flex-col items-center">
-                                  <span className={cn(
-                                    "text-5xl sm:text-6xl font-black tabular-nums transition-all duration-500",
-                                    (isSwapped ? score1 : score2) >= pointCap ? "text-red-500 scale-110 drop-shadow-[0_0_20px_rgba(239,68,68,0.4)]" : "text-white"
-                                  )}>
-                                    {isSwapped ? score1 : score2}
-                                  </span>
-                                  <div className="flex gap-1 mt-1">
-                                    {currentSet > 1 && [...Array(currentSet)].map((_, i) => (
-                                      <motion.div
-                                        key={i}
-                                        initial={false}
-                                        animate={{ 
-                                          scale: i < (isSwapped ? setsWon1 : setsWon2) ? [1, 1.2, 1] : 1,
-                                          opacity: i < (isSwapped ? setsWon1 : setsWon2) ? 1 : 0.3
-                                        }}
-                                        transition={{ duration: 0.3 }}
-                                      >
-                                        <Heart 
-                                          size={14} 
-                                          className={cn(
-                                            "transition-all duration-300",
-                                            i < (isSwapped ? setsWon1 : setsWon2) 
-                                              ? "fill-red-500 text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.6)]" 
-                                              : "text-muted-foreground fill-transparent"
-                                          )} 
-                                        />
-                                      </motion.div>
-                                    ))}
-                                  </div>
+                              <div className="flex-1 flex flex-col items-center justify-center">
+                                <span className={cn(
+                                  "text-6xl sm:text-7xl md:text-8xl font-black tabular-nums transition-all duration-500",
+                                  (isSwapped ? score1 : score2) >= pointCap ? "text-red-500 scale-110 drop-shadow-[0_0_20px_rgba(239,68,68,0.4)]" : "text-white"
+                                )}>
+                                  {isSwapped ? score1 : score2}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Bottom Info: Sets Won & Cap Control */}
+                            <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-border/50">
+                              {/* Sets Won - Left Side */}
+                              <div className="flex items-center gap-2">
+                                <div className="flex gap-1">
+                                  {maxSets > 0 && [...Array(maxSets)].map((_, i) => (
+                                    <motion.div
+                                      key={i}
+                                      initial={false}
+                                      animate={{ 
+                                        scale: i < (isSwapped ? setsWon1 : setsWon2) ? [1, 1.2, 1] : 1,
+                                        opacity: i < (isSwapped ? setsWon1 : setsWon2) ? 1 : 0.2
+                                      }}
+                                      transition={{ duration: 0.3 }}
+                                    >
+                                      <Heart 
+                                        size={14} 
+                                        className={cn(
+                                          "transition-all duration-300",
+                                          i < (isSwapped ? setsWon1 : setsWon2) 
+                                            ? "fill-red-500 text-red-500" 
+                                            : "text-muted-foreground fill-transparent"
+                                        )} 
+                                      />
+                                    </motion.div>
+                                  ))}
                                 </div>
+                                <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest">Sets Won</span>
+                              </div>
+
+                              {/* Cap Control - Right Side */}
+                              <div className="flex items-center gap-2 bg-background/60 px-2 py-1 rounded-xl border border-border shadow-sm">
+                                <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mr-1">Cap</span>
+                                <button 
+                                  onClick={() => handleSetPointCap(Math.max(1, pointCap - 1))}
+                                  className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-red-500/50 transition-colors"
+                                >
+                                  -
+                                </button>
+                                <span className="text-sm font-black text-white w-4 text-center">{pointCap}</span>
+                                <button 
+                                  onClick={() => handleSetPointCap(pointCap + 1)}
+                                  className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-red-500/50 transition-colors"
+                                >
+                                  +
+                                </button>
                               </div>
                             </div>
                           </div>
                         </div>
 
-                        {/* Set Indicator (Floating in the middle) */}
-                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2">
-                          <div className="bg-card border border-border p-2 rounded-2xl shadow-xl flex flex-col items-center min-w-[80px]">
-                            <span className="text-[8px] font-black text-muted-foreground uppercase tracking-widest mb-1">Sets</span>
-                            <div className="flex items-center gap-2">
-                              <button 
-                                onClick={() => handleSetCurrentSet(Math.max(1, currentSet - 1))}
-                                className="w-6 h-6 bg-background border border-border rounded-lg flex items-center justify-center text-muted-foreground hover:text-white"
-                              >
-                                -
-                              </button>
-                              <span className="text-sm font-black text-white w-4 text-center">{currentSet}</span>
-                              <button 
-                                onClick={() => handleSetCurrentSet(currentSet + 1)}
-                                className="w-6 h-6 bg-background border border-border rounded-lg flex items-center justify-center text-muted-foreground hover:text-white"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="bg-card border border-border p-2 rounded-2xl shadow-xl flex flex-col items-center min-w-[80px]">
-                            <span className="text-[8px] font-black text-muted-foreground uppercase tracking-widest mb-1">Point Cap</span>
-                            <div className="flex items-center gap-2">
-                              <button 
-                                onClick={() => handleSetPointCap(Math.max(1, pointCap - 1))}
-                                className="w-6 h-6 bg-background border border-border rounded-lg flex items-center justify-center text-muted-foreground hover:text-white"
-                              >
-                                -
-                              </button>
-                              <span className="text-sm font-black text-white w-4 text-center">{pointCap}</span>
-                              <button 
-                                onClick={() => handleSetPointCap(pointCap + 1)}
-                                className="w-6 h-6 bg-background border border-border rounded-lg flex items-center justify-center text-muted-foreground hover:text-white"
-                              >
-                                +
-                              </button>
-                            </div>
-                          </div>
-                          
+                        {/* Undo Button (Floating in the middle) */}
+                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20">
                           <button 
                             onClick={handleUndo}
                             disabled={historyIndex <= 0}
-                            className="bg-card border border-border px-4 py-2 rounded-xl text-muted-foreground hover:text-white disabled:opacity-30 transition-all flex items-center gap-2 shadow-lg"
+                            className="bg-card border border-border px-4 py-2 rounded-xl text-muted-foreground hover:text-white disabled:opacity-30 transition-all flex items-center gap-2 shadow-xl backdrop-blur-sm"
                           >
                             <ArrowLeft size={14} />
                             <span className="text-[10px] font-black uppercase tracking-widest">Undo</span>
@@ -1939,7 +1979,10 @@ function AppContent() {
                       <div className="p-2 bg-primary/20 rounded-lg">
                         <LayoutDashboard className="text-yellow-400" size={20} />
                       </div>
-                      <h3 className="text-lg font-bold text-white">Tournament Control</h3>
+                      <div>
+                        <h3 className="text-lg font-bold text-white">Tournament Control</h3>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider">Manage your Challonge sync</p>
+                      </div>
                     </div>
                     {tournament && (
                       <span className={cn(
@@ -1951,45 +1994,131 @@ function AppContent() {
                     )}
                   </div>
                   
-                  <div className="space-y-4">
-                    <div className="flex gap-2">
-                      <input 
-                        type="text"
-                        value={tournamentId}
-                        onChange={(e) => setTournamentId(e.target.value)}
-                        placeholder="Challonge ID or URL"
-                        className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
-                      />
-                      <button 
-                        onClick={handleSync}
-                        disabled={isSyncing}
-                        className="bg-primary hover:bg-primary/80 disabled:opacity-50 text-white px-6 py-3 rounded-xl font-bold text-sm transition-all"
-                      >
-                        {isSyncing ? <RefreshCw className="animate-spin" size={18} /> : <RefreshCw size={18} />}
-                      </button>
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 gap-4">
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Challonge Community (Optional)</label>
+                        <div className="relative">
+                          <input 
+                            type="text"
+                            value={communityId}
+                            onChange={(e) => setCommunityId(e.target.value)}
+                            placeholder="e.g. gsnz"
+                            className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+                          />
+                          {communityId && (
+                            <button 
+                              onClick={() => setCommunityId('')}
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-white transition-colors"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Tournament ID or URL</label>
+                        <div className="flex gap-2">
+                          <input 
+                            type="text"
+                            value={tournamentId}
+                            onChange={(e) => setTournamentId(e.target.value)}
+                            placeholder="Enter ID or paste URL"
+                            className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+                          />
+                          <button 
+                            onClick={handleSync}
+                            disabled={isSyncing}
+                            className="bg-primary hover:bg-primary/80 disabled:opacity-50 text-white px-5 rounded-xl font-bold text-sm transition-all flex items-center justify-center min-w-[56px]"
+                          >
+                            {isSyncing ? <RefreshCw className="animate-spin" size={18} /> : <RefreshCw size={18} />}
+                          </button>
+                        </div>
+                      </div>
                     </div>
 
+                    {isSyncing && (
+                      <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-black text-primary uppercase tracking-widest">Syncing Tournament</span>
+                          <RefreshCw className="animate-spin text-primary" size={12} />
+                        </div>
+                        <div className="space-y-2">
+                          <div className="h-1.5 w-full bg-primary/10 rounded-full overflow-hidden">
+                            <motion.div 
+                              className="h-full bg-primary"
+                              initial={{ width: "0%" }}
+                              animate={{ 
+                                width: syncProgress.includes('complete') ? "100%" : 
+                                       syncProgress.includes('Saving') ? "80%" :
+                                       syncProgress.includes('Processing') ? "60%" :
+                                       syncProgress.includes('Fetching') ? "40%" : "20%" 
+                              }}
+                            />
+                          </div>
+                          <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider animate-pulse">
+                            {syncProgress}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
                     {allTournaments.length > 0 && (
-                      <div className="relative">
-                        <select 
-                          value={tournament?.id || ''}
-                          onChange={(e) => {
-                            const selected = allTournaments.find(t => t.id.toString() === e.target.value);
-                            if (selected) {
-                              setTournament(selected);
-                              setTournamentId(selected.url.split('/').pop() || selected.id.toString());
-                            }
-                          }}
-                          className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 appearance-none text-white"
-                        >
-                          {allTournaments.map(t => (
-                            <option key={t.id} value={t.id}>
-                              {t.name} ({t.status || 'active'})
-                            </option>
-                          ))}
-                        </select>
-                        <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-muted-foreground">
-                          <Layout size={14} />
+                      <div className="space-y-1.5">
+                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Recently Synced</label>
+                        <div className="flex gap-2">
+                          <div className="relative flex-1">
+                            <select 
+                              value={tournament?.id || ''}
+                              onChange={(e) => {
+                                const selected = allTournaments.find(t => t.id.toString() === e.target.value);
+                                if (selected) {
+                                  setTournament(selected);
+                                  // Extract ID and Community from URL
+                                  try {
+                                    const url = new URL(selected.url.startsWith('http') ? selected.url : `https://${selected.url}`);
+                                    const parts = url.pathname.replace(/^\/|\/$/g, '').split('/');
+                                    const hostnameParts = url.hostname.split('.');
+                                    const subdomain = hostnameParts.length > 2 ? hostnameParts[0] : null;
+                                    
+                                    if (subdomain && subdomain !== 'www' && subdomain !== 'challonge') {
+                                      setCommunityId(subdomain);
+                                      setTournamentId(parts[0]);
+                                    } else if (parts.length > 1) {
+                                      setCommunityId(parts[0]);
+                                      setTournamentId(parts[1]);
+                                    } else {
+                                      setCommunityId('');
+                                      setTournamentId(parts[0]);
+                                    }
+                                  } catch (err) {
+                                    setTournamentId(selected.url.split('/').pop() || selected.id.toString());
+                                  }
+                                }
+                              }}
+                              className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 appearance-none text-white pr-10"
+                            >
+                              <option value="" disabled>Select a tournament...</option>
+                              {allTournaments.map(t => (
+                                <option key={t.id} value={t.id}>
+                                  {t.name}
+                                </option>
+                              ))}
+                            </select>
+                            <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none text-muted-foreground">
+                              <Layout size={14} />
+                            </div>
+                          </div>
+                          {tournament && (
+                            <button 
+                              onClick={() => handleDeleteTournament(tournament.id)}
+                              className="bg-red-500/10 hover:bg-red-500/20 text-red-500 border border-red-500/30 p-3 rounded-xl transition-all"
+                              title="Delete from list"
+                            >
+                              <Trash2 size={18} />
+                            </button>
+                          )}
                         </div>
                       </div>
                     )}
@@ -2812,17 +2941,17 @@ function ScoreButton({ label, pts, onClick, variant = 'blue', className }: { lab
     <button 
       onClick={onClick}
       className={cn(
-        "relative py-1 px-1.5 sm:py-1.5 sm:px-2 md:py-6 md:px-8 rounded-lg sm:rounded-xl md:rounded-3xl border-2 font-black transition-all flex flex-col items-center justify-center gap-0 sm:gap-0.5 md:gap-2 group overflow-hidden min-w-[45px] sm:min-w-[50px] md:min-w-[120px]",
+        "relative py-2 px-1 sm:py-3 sm:px-2 rounded-xl sm:rounded-2xl border-2 font-black transition-all flex flex-col items-center justify-center gap-0.5 sm:gap-1 group overflow-hidden w-full h-full min-h-[44px] sm:min-h-[60px] md:min-h-[80px] touch-none",
         variant === 'blue' 
           ? "border-primary/30 text-primary bg-primary/5 hover:bg-primary/20 hover:border-primary/60 shadow-lg shadow-primary/10" 
           : "border-red-500/30 text-red-500 bg-red-500/5 hover:bg-red-500/20 hover:border-red-500/60 shadow-lg shadow-red-500/10",
         className
       )}
     >
-      <span className="text-[6px] sm:text-[8px] md:text-xs uppercase tracking-widest">{label}</span>
-      <span className="text-xs sm:text-sm md:text-2xl font-black">+{pts}</span>
+      <span className="text-[7px] sm:text-[9px] md:text-[10px] uppercase tracking-widest leading-none">{label}</span>
+      <span className="text-sm sm:text-lg md:text-2xl font-black leading-none">+{pts}</span>
       <div className={cn(
-        "absolute bottom-0 left-0 w-full h-0.5 sm:h-0.5 md:h-1 transition-all duration-300 scale-x-0 group-hover:scale-x-100",
+        "absolute bottom-0 left-0 w-full h-1 transition-all duration-300 scale-x-0 group-hover:scale-x-100",
         variant === 'blue' ? "bg-primary shadow-[0_0_10px_rgba(168,85,247,0.8)]" : "bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.8)]"
       )} />
     </button>

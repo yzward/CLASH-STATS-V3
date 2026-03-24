@@ -2,6 +2,7 @@ export interface Participant {
   id: number;
   name: string;
   display_name?: string;
+  group_player_ids?: number[];
 }
 
 export interface Match {
