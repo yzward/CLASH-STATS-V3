@@ -492,14 +492,19 @@ function AppContent() {
       try {
         const urlStr = id.startsWith('http') ? id : `https://${id}`;
         const url = new URL(urlStr);
-        const hostname = url.hostname;
-        const pathname = url.pathname.replace(/^\/|\/$/g, '').split('/')[0]; // Get first part of path
-        const subdomain = hostname.split('.challonge.com')[0];
+        const parts = url.pathname.replace(/^\/|\/$/g, '').split('/');
+        const hostnameParts = url.hostname.split('.');
+        const subdomain = hostnameParts.length > 2 ? hostnameParts[0] : null;
         
-        if (subdomain && subdomain !== 'www' && subdomain !== hostname) {
-          id = `${subdomain}-${pathname}`;
+        if (subdomain && subdomain !== 'www' && subdomain !== 'challonge') {
+          // Case: [community].challonge.com/[tournament id]
+          id = `${subdomain}-${parts[0]}`;
+        } else if (parts.length > 1 && (url.hostname === 'challonge.com' || url.hostname === 'www.challonge.com')) {
+          // Case: challonge.com/[community]/[tournament id]
+          id = `${parts[0]}-${parts[1]}`;
         } else {
-          id = pathname;
+          // Case: challonge.com/[tournament id]
+          id = parts[0];
         }
       } catch (e) {
         // Fallback to simple split if URL parsing fails
@@ -1989,15 +1994,7 @@ function AppContent() {
                       </div>
                     )}
 
-                    {tournament && tournament.status !== 'completed' && (
-                      <button 
-                        onClick={handleCompleteTournament}
-                        className="w-full bg-green-500/10 hover:bg-green-500/20 text-green-500 border border-green-500/30 px-6 py-3 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2"
-                      >
-                        <CheckCircle2 size={16} />
-                        COMPLETE TOURNAMENT
-                      </button>
-                    )}
+                    {/* Complete Tournament button removed per user request */}
 
                     {tournament && tournament.status === 'completed' && (
                       <button 
