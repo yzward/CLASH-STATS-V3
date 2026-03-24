@@ -1,0 +1,5 @@
+{
+  "name": "Clash Stats PRO",
+  "description": "Professional Beyblade X tournament scorer and stats tracker for the Auckland Beyblade Open, integrated with Challonge and Firestore.",
+  "requestFramePermissions": []
+}

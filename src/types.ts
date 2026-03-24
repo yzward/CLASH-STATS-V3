@@ -1,0 +1,76 @@
+export interface Participant {
+  id: number;
+  name: string;
+  display_name?: string;
+}
+
+export interface Match {
+  id: number;
+  player1_id: number | null;
+  player2_id: number | null;
+  state: string;
+  suggested_play_order: number;
+  winConditions?: string; // e.g., "2x BUR, 1xEXT"
+  round: number;
+  group_id: number | null;
+}
+
+export interface Tournament {
+  id: number;
+  name: string;
+  url: string;
+  tournament_type: string;
+  participants: Participant[];
+  matches: Match[];
+}
+
+export interface MatchLog {
+  id?: string;
+  timestamp: any;
+  matchId: number | string;
+  tournamentId: string;
+  player1Name: string;
+  player2Name: string;
+  pointType: 'Xtreme' | 'Burst' | 'Over' | 'Spin' | 'Penalty' | 'Warning';
+  scoringPlayer: 1 | 2;
+  pointsAwarded: number;
+  refereeId: string;
+}
+
+export interface MatchAssignment {
+  id?: string;
+  matchId: string;
+  tournamentId: string;
+  assignedToUid: string;
+  assignedByUid: string;
+  timestamp: any;
+  startTime?: any;
+  status?: 'grabbed' | 'assigned' | 'logged' | 'submitted';
+  setsToWin?: number;
+  pointCap?: number;
+}
+
+export interface UserProfile {
+  uid: string;
+  username: string;
+  role: string; // 'admin', 'referee', or custom roles
+  email: string;
+  permissions?: {
+    can_manage_users: boolean;
+    can_assign_matches: boolean;
+    can_view_logs: boolean;
+    can_ref_matches: boolean;
+  };
+}
+
+export interface CustomRole {
+  id: string;
+  name: string;
+  description: string;
+  permissions: {
+    can_manage_users: boolean;
+    can_assign_matches: boolean;
+    can_view_logs: boolean;
+    can_ref_matches: boolean;
+  };
+}

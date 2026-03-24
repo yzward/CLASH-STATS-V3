@@ -1,0 +1,2681 @@
+import * as React from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import * as XLSX from 'xlsx';
+import { 
+  Trophy, 
+  Settings, 
+  User, 
+  Zap, 
+  History, 
+  Download, 
+  RefreshCw, 
+  CheckCircle2, 
+  AlertCircle,
+  ShieldAlert,
+  Sword,
+  LayoutDashboard,
+  LogIn,
+  LogOut,
+  UserPlus,
+  ArrowRight,
+  ArrowLeftRight,
+  Hand,
+  Check,
+  Send,
+  Users,
+  Edit,
+  Trash2,
+  Plus,
+  Clock,
+  Layout,
+  Target,
+  Flag,
+  ShieldCheck,
+  ArrowLeft,
+  Heart
+} from 'lucide-react';
+import { motion, AnimatePresence } from 'motion/react';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+import { 
+  db, 
+  auth, 
+  signInWithEmailAndPassword, 
+  createUserWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
+  signInWithPopup,
+  GoogleAuthProvider,
+  doc,
+  getDoc,
+  collection,
+  setDoc,
+  getDocs,
+  query,
+  where,
+  onSnapshot,
+  addDoc,
+  deleteDoc,
+  updateDoc
+} from './firebase';
+import { 
+  serverTimestamp, 
+  orderBy, 
+  limit,
+  Timestamp
+} from 'firebase/firestore';
+import { syncTournament, updateMatchResult, reopenMatch } from './services/challongeService';
+import { Tournament, Match, Participant, MatchLog, MatchAssignment, UserProfile, CustomRole } from './types';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Logo } from './components/Logo';
+import { Toaster, toast } from 'sonner';
+
+// Utility for Tailwind classes
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+// --- Firestore Error Handling ---
+enum OperationType {
+  CREATE = 'create',
+  UPDATE = 'update',
+  DELETE = 'delete',
+  LIST = 'list',
+  GET = 'get',
+  WRITE = 'write',
+}
+
+function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  console.error(`Firestore Error [${operationType}] on [${path}]:`, error);
+  throw new Error(JSON.stringify({ error, operationType, path }));
+}
+
+type ViewMode = 'REF' | 'OPS';
+
+function AppContent() {
+  const [viewMode, setViewMode] = useState<ViewMode>('REF');
+  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'ROLES'>('ASSIGNMENTS');
+  const [tournamentId, setTournamentId] = useState('');
+  const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const [currentMatch, setCurrentMatch] = useState<Match | null>(null);
+  const [matchLogs, setMatchLogs] = useState<MatchLog[]>([]);
+  const [assignments, setAssignments] = useState<MatchAssignment[]>([]);
+  const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [customRoles, setCustomRoles] = useState<CustomRole[]>([]);
+  const [score1, setScore1] = useState(0);
+  const [score2, setScore2] = useState(0);
+  const [setsWon1, setSetsWon1] = useState(0);
+  const [setsWon2, setSetsWon2] = useState(0);
+  const [warning1, setWarning1] = useState(0);
+  const [warning2, setWarning2] = useState(0);
+  const [currentSet, setCurrentSet] = useState(1);
+  const [pointCap, setPointCap] = useState(5);
+  const handleSetCurrentSet = async (val: number) => {
+    setCurrentSet(val);
+    if (currentMatch && user) {
+      const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+      if (assignment?.id) {
+        await updateDoc(doc(db, 'match_assignments', assignment.id), {
+          setsToWin: val
+        });
+      }
+    }
+  };
+  const handleSetPointCap = async (val: number) => {
+    setPointCap(val);
+    if (currentMatch && user) {
+      const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+      if (assignment?.id) {
+        await updateDoc(doc(db, 'match_assignments', assignment.id), {
+          pointCap: val
+        });
+      }
+    }
+  };
+  const [scoreHistory, setScoreHistory] = useState<{s1: number, s2: number, sw1: number, sw2: number, w1: number, w2: number, logId?: string, logData?: Omit<MatchLog, 'id'>}[]>([]);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [user, setUser] = useState<any>(null);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  
+  // Login Form State
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isFinishing, setIsFinishing] = useState(false);
+  const [pendingAssignments, setPendingAssignments] = useState<Record<string, string>>({});
+  const [isUserModalOpen, setIsUserModalOpen] = useState(false);
+  const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
+  const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
+  const [editingRole, setEditingRole] = useState<CustomRole | null>(null);
+  const [newUserForm, setNewUserForm] = useState({ username: '', password: '', role: 'referee' });
+  const [newRoleForm, setNewRoleForm] = useState<Omit<CustomRole, 'id'>>({ 
+    name: '', 
+    description: '', 
+    permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: false } 
+  });
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [userToDelete, setUserToDelete] = useState<UserProfile | null>(null);
+  const [isSyncingRef, setIsSyncingRef] = useState(false);
+  const [isSwapped, setIsSwapped] = useState(false);
+  const [maxSets, setMaxSets] = useState(3);
+  const [refTab, setRefTab] = useState<'DASHBOARD' | 'SCORER'>('DASHBOARD');
+  const [showMatchLog, setShowMatchLog] = useState<Record<string, boolean>>({});
+
+  // Refs for tracking previous state to detect new events for notifications
+  const prevAssignmentsRef = useRef<MatchAssignment[]>([]);
+  const prevSyncStatusRef = useRef<'idle' | 'success' | 'error'>('idle');
+
+  // Ensure accessible tab is selected in OPS mode
+  useEffect(() => {
+    if (viewMode === 'OPS' && userProfile && userProfile.role !== 'admin') {
+      const canAssign = userProfile.permissions?.can_assign_matches;
+      const canViewLogs = userProfile.permissions?.can_view_logs;
+      const canManageUsers = userProfile.permissions?.can_manage_users;
+      
+      if (opsTab === 'ASSIGNMENTS' && !canAssign) {
+        if (canViewLogs) setOpsTab('LOGGED');
+        else if (canManageUsers) setOpsTab('ROLES');
+      } else if (opsTab === 'ROLES' && !canManageUsers) {
+        if (canAssign) setOpsTab('ASSIGNMENTS');
+        else if (canViewLogs) setOpsTab('LOGGED');
+      }
+    }
+  }, [viewMode, userProfile, opsTab]);
+
+  // Set initial viewMode based on permissions
+  useEffect(() => {
+    if (userProfile) {
+      const canRef = userProfile.role === 'admin' || userProfile.role === 'referee' || userProfile.permissions?.can_ref_matches;
+      const canOps = userProfile.role === 'admin' || userProfile.permissions?.can_assign_matches || userProfile.permissions?.can_manage_users || userProfile.permissions?.can_view_logs;
+      
+      if (canRef) setViewMode('REF');
+      else if (canOps) setViewMode('OPS');
+    }
+  }, [userProfile]);
+
+  // Auth state listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      if (currentUser) {
+        try {
+          const userDoc = await getDoc(doc(db, 'users', currentUser.uid));
+          if (userDoc.exists()) {
+            let profile = userDoc.data() as UserProfile;
+            
+            // Auto-upgrade armanialofa@gmail.com to admin if not already
+            if (currentUser.email === 'armanialofa@gmail.com' && profile.role !== 'admin') {
+              profile.role = 'admin';
+              await updateDoc(doc(db, 'users', currentUser.uid), { role: 'admin' });
+            }
+
+            // Fetch custom role permissions if applicable
+            if (profile.role !== 'admin' && profile.role !== 'referee') {
+              const roleDoc = await getDocs(query(collection(db, 'custom_roles'), where('name', '==', profile.role)));
+              if (!roleDoc.empty) {
+                const roleData = roleDoc.docs[0].data() as CustomRole;
+                profile.permissions = roleData.permissions;
+              }
+            }
+            
+            setUserProfile(profile);
+          }
+        } catch (error) {
+          console.error("Error fetching user profile:", error);
+        }
+        setUser(currentUser);
+      } else {
+        setUser(null);
+        setUserProfile(null);
+      }
+      setIsAuthReady(true);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  // Firestore subscriptions
+  useEffect(() => {
+    if (!db || !isAuthReady || !user) return;
+
+    // Match Logs
+    const logsUnsubscribe = onSnapshot(
+      query(collection(db, 'match_logs'), orderBy('timestamp', 'desc'), limit(100)),
+      (snapshot) => {
+        setMatchLogs(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as MatchLog[]);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'match_logs')
+    );
+
+    // Assignments
+    const assignmentsUnsubscribe = onSnapshot(
+      collection(db, 'match_assignments'),
+      (snapshot) => {
+        const newAssignments = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as MatchAssignment[];
+        
+        // Notification Logic
+        if (userProfile) {
+          // 1. Referee Notifications: New Assignments
+          if (userProfile.role === 'referee') {
+            const myNewAssignments = newAssignments.filter(a => 
+              a.assignedToUid === user.uid && 
+              !prevAssignmentsRef.current.some(pa => pa.id === a.id)
+            );
+            
+            myNewAssignments.forEach(a => {
+              toast.info('New Match Assigned', {
+                description: `Match #${a.matchId} has been assigned to you.`,
+                duration: 5000,
+              });
+            });
+          }
+
+          // 2. Admin Notifications: Referee Activity
+          if (userProfile.role === 'admin' && viewMode === 'OPS') {
+            newAssignments.forEach(a => {
+              const prevA = prevAssignmentsRef.current.find(pa => pa.id === a.id);
+              
+              // Started Match (status: logged)
+              if (a.status === 'logged' && (!prevA || prevA.status !== 'logged')) {
+                const refName = allUsers.find(u => u.uid === a.assignedToUid)?.username || 'A referee';
+                toast.success('Match Started', {
+                  description: `${refName} started match #${a.matchId}`,
+                  icon: <Clock className="text-yellow-400" size={16} />,
+                });
+              }
+              
+              // Finished Match (status: submitted)
+              if (a.status === 'submitted' && (!prevA || prevA.status !== 'submitted')) {
+                const refName = allUsers.find(u => u.uid === a.assignedToUid)?.username || 'A referee';
+                toast.success('Match Finished', {
+                  description: `${refName} completed match #${a.matchId}`,
+                  icon: <CheckCircle2 className="text-yellow-400" size={16} />,
+                });
+              }
+            });
+          }
+        }
+
+        prevAssignmentsRef.current = newAssignments;
+        setAssignments(newAssignments);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'match_assignments')
+    );
+
+    // Users (for Ops to assign matches)
+    const usersUnsubscribe = onSnapshot(
+      collection(db, 'users'),
+      (snapshot) => {
+        setAllUsers(snapshot.docs.map(doc => doc.data() as UserProfile));
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'users')
+    );
+
+    // Custom Roles
+    const rolesUnsubscribe = onSnapshot(
+      collection(db, 'custom_roles'),
+      (snapshot) => {
+        setCustomRoles(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as CustomRole[]);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'custom_roles')
+    );
+
+    // Tournaments (to share match data across users)
+    const tournamentsUnsubscribe = onSnapshot(
+      collection(db, 'tournaments'),
+      (snapshot) => {
+        if (!snapshot.empty) {
+          // For now, we just take the first/latest tournament
+          const t = snapshot.docs[0].data() as Tournament;
+          setTournament(t);
+          // Pre-fill tournamentId if it's empty to make syncing easier
+          setTournamentId(prev => prev || t.url.split('/').pop() || t.id.toString());
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'tournaments')
+    );
+
+    return () => {
+      logsUnsubscribe();
+      assignmentsUnsubscribe();
+      usersUnsubscribe();
+      rolesUnsubscribe();
+      tournamentsUnsubscribe();
+    };
+  }, [isAuthReady, user]);
+
+  const handleGoogleLogin = async () => {
+    setIsLoggingIn(true);
+    setAuthError(null);
+    const provider = new GoogleAuthProvider();
+    try {
+      const result = await signInWithPopup(auth, provider);
+      const user = result.user;
+      
+      // Check if profile exists
+      const userDoc = await getDocs(query(collection(db, 'users'), where('uid', '==', user.uid)));
+      
+      const isAdminEmail = user.email === 'armanialofa@gmail.com' || user.email === 'armani@drawzy.co.nz';
+      
+      if (userDoc.empty) {
+        // Create default profile for Google user
+        const profile: UserProfile = {
+          uid: user.uid,
+          username: user.displayName || user.email?.split('@')[0] || 'User',
+          role: isAdminEmail ? 'admin' : 'referee',
+          email: user.email || ''
+        };
+        await setDoc(doc(db, 'users', user.uid), profile);
+        setUserProfile(profile);
+      } else {
+        const existingProfile = userDoc.docs[0].data() as UserProfile;
+        // If user is an admin but profile says referee, upgrade them
+        if (isAdminEmail && existingProfile.role !== 'admin') {
+          const updatedProfile = { ...existingProfile, role: 'admin' as const };
+          await setDoc(doc(db, 'users', user.uid), updatedProfile);
+          setUserProfile(updatedProfile);
+        } else {
+          setUserProfile(existingProfile);
+        }
+      }
+    } catch (error: any) {
+      setAuthError("Google Sign-In failed: " + error.message);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  // Sync Error Notification for Admins
+  useEffect(() => {
+    if (userProfile?.role === 'admin' && viewMode === 'OPS') {
+      if (syncStatus === 'error' && prevSyncStatusRef.current !== 'error') {
+        toast.error('Sync Operation Failed', {
+          description: authError || 'An error occurred while syncing with Challonge.',
+          duration: 6000,
+        });
+      }
+    }
+    prevSyncStatusRef.current = syncStatus;
+  }, [syncStatus, userProfile, viewMode, authError]);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoggingIn(true);
+    setAuthError(null);
+    
+    // Pseudo-email for Firebase Auth
+    const email = `${username.toLowerCase()}@clash.local`;
+    
+    try {
+      await signInWithEmailAndPassword(auth, email, password);
+    } catch (error: any) {
+      console.error("Login error:", error.code, error.message);
+      // Bootstrap logic for default admin
+      // Handle both 'user-not-found' and 'invalid-credential' (common in newer Firebase versions)
+      const isDefaultAdmin = username === 'Drawzy' && password === 'Cla5h4496';
+      const isNotFoundError = error.code === 'auth/user-not-found' || error.code === 'auth/invalid-credential';
+
+      if (isDefaultAdmin && isNotFoundError) {
+        try {
+          const cred = await createUserWithEmailAndPassword(auth, email, password);
+          const profile: UserProfile = {
+            uid: cred.user.uid,
+            username: 'Drawzy',
+            role: 'admin',
+            email: email
+          };
+          await setDoc(doc(db, 'users', cred.user.uid), profile);
+          setUserProfile(profile);
+        } catch (createErr: any) {
+          if (createErr.code === 'auth/email-already-in-use') {
+            setAuthError("The default admin account exists but the password provided in the code doesn't match the existing account. Please use Google Sign-In or contact support.");
+          } else {
+            setAuthError("Bootstrap failed: " + createErr.message);
+          }
+        }
+      } else {
+        setAuthError("Invalid username or password");
+      }
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+  };
+
+  const handleSync = async () => {
+    let id = tournamentId.trim();
+    // Extract ID if full URL is pasted
+    if (id.includes('challonge.com/')) {
+      id = id.split('challonge.com/').pop()?.split('?')[0] || id;
+    }
+    
+    if (!id) return;
+    setIsSyncing(true);
+    setSyncStatus('idle');
+    setAuthError(null); // Reuse authError for sync errors or add a new one
+    try {
+      // Reset pending assignments and unaccepted assignments
+      setPendingAssignments({});
+      const grabbedAssignments = assignments.filter(a => a.status === 'grabbed');
+      for (const a of grabbedAssignments) {
+        if (a.id) {
+          await deleteDoc(doc(db, 'match_assignments', a.id));
+        }
+      }
+
+      const data = await syncTournament(id);
+      setTournament(data);
+      setSyncStatus('success');
+      
+      // Also save to Firestore so referees can see it
+      await setDoc(doc(db, 'tournaments', data.id.toString()), {
+        ...data,
+        lastSynced: serverTimestamp()
+      });
+    } catch (error: any) {
+      console.error('Sync failed:', error);
+      setSyncStatus('error');
+      // Extract message from error
+      let msg = 'Sync failed. Please check the Tournament ID.';
+      try {
+        const parsed = JSON.parse(error.message);
+        msg = parsed.error || msg;
+      } catch {
+        msg = error.message || msg;
+      }
+      setAuthError(msg); // Show in UI
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const assignMatch = async (matchId: number, userUid: string, status: MatchAssignment['status'] = 'grabbed') => {
+    if (!tournament || !user) return;
+    const path = 'match_assignments';
+    try {
+      // Remove existing assignment for this match if any
+      const existing = assignments.find(a => a.matchId === matchId.toString());
+      if (existing?.id) {
+        await deleteDoc(doc(db, path, existing.id));
+      }
+      
+      if (userUid) {
+        const assignment: Omit<MatchAssignment, 'id'> = {
+          matchId: matchId.toString(),
+          tournamentId: tournament.id.toString(),
+          assignedToUid: userUid,
+          assignedByUid: user.uid,
+          timestamp: serverTimestamp(),
+          status: status
+        };
+        await addDoc(collection(db, path), assignment);
+      }
+    } catch (e) {
+      handleFirestoreError(e, OperationType.CREATE, path);
+    }
+  };
+
+  const handleConfirmAssignments = async () => {
+    const matchIds = Object.keys(pendingAssignments);
+    if (matchIds.length === 0) return;
+    
+    setIsSyncing(true);
+    try {
+      for (const matchId of matchIds) {
+        await assignMatch(Number(matchId), pendingAssignments[matchId], 'assigned');
+      }
+      setPendingAssignments({});
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleManualSyncRef = async () => {
+    setIsSyncingRef(true);
+    try {
+      // Fetch Tournament
+      const tournamentSnapshot = await getDocs(collection(db, 'tournaments'));
+      if (!tournamentSnapshot.empty) {
+        const t = tournamentSnapshot.docs[0].data() as Tournament;
+        setTournament(t);
+      }
+      
+      // Fetch Assignments
+      const assignmentsSnapshot = await getDocs(collection(db, 'match_assignments'));
+      setAssignments(assignmentsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as MatchAssignment[]);
+      
+      // Fetch Logs
+      const logsSnapshot = await getDocs(query(collection(db, 'match_logs'), orderBy('timestamp', 'desc'), limit(100)));
+      setMatchLogs(logsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as MatchLog[]);
+      
+    } catch (error) {
+      console.error('Manual sync failed:', error);
+    } finally {
+      setIsSyncingRef(false);
+    }
+  };
+
+  const handleSaveRole = async () => {
+    if (!newRoleForm.name) {
+      toast.error('Role name is required');
+      return;
+    }
+
+    const path = 'custom_roles';
+    try {
+      if (editingRole) {
+        await updateDoc(doc(db, path, editingRole.id), newRoleForm);
+        toast.success('Role updated successfully');
+      } else {
+        await addDoc(collection(db, path), newRoleForm);
+        toast.success('Role created successfully');
+      }
+      setIsRoleModalOpen(false);
+      setEditingRole(null);
+      setNewRoleForm({ 
+        name: '', 
+        description: '', 
+        permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: false } 
+      });
+    } catch (e) {
+      handleFirestoreError(e, OperationType.WRITE, path);
+    }
+  };
+
+  const handleDeleteRole = async (roleId: string) => {
+    const path = 'custom_roles';
+    try {
+      await deleteDoc(doc(db, path, roleId));
+      toast.success('Role deleted successfully');
+    } catch (e) {
+      handleFirestoreError(e, OperationType.DELETE, path);
+    }
+  };
+
+  const handleCreateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsLoggingIn(true);
+    const email = `${newUserForm.username.toLowerCase()}@clash.local`;
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, email, newUserForm.password);
+      const profile: UserProfile = {
+        uid: cred.user.uid,
+        username: newUserForm.username,
+        role: newUserForm.role,
+        email: email
+      };
+      await setDoc(doc(db, 'users', cred.user.uid), profile);
+      setIsUserModalOpen(false);
+      setNewUserForm({ username: '', password: '', role: 'referee' });
+    } catch (error: any) {
+      setAuthError("Failed to create user: " + error.message);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleUpdateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setIsLoggingIn(true);
+    try {
+      await updateDoc(doc(db, 'users', editingUser.uid), {
+        username: editingUser.username,
+        role: editingUser.role
+      });
+      setIsUserModalOpen(false);
+      setEditingUser(null);
+    } catch (error: any) {
+      setAuthError("Failed to update user: " + error.message);
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleDeleteUser = async (uid: string) => {
+    try {
+      await deleteDoc(doc(db, 'users', uid));
+      setIsDeleteModalOpen(false);
+      setUserToDelete(null);
+      toast.success('User deleted successfully');
+    } catch (error: any) {
+      console.error("Failed to delete user:", error);
+      toast.error('Failed to delete user');
+    }
+  };
+  const handleReopenMatch = async (matchId: string) => {
+    if (!tournament) return;
+    
+    const assignment = assignments.find(a => a.matchId === matchId);
+    if (assignment?.id) {
+      try {
+        await reopenMatch(tournament.id, matchId);
+        await updateDoc(doc(db, 'match_assignments', assignment.id), {
+          status: 'logged'
+        });
+        if (assignment.setsToWin) {
+          setCurrentSet(assignment.setsToWin);
+        }
+        if (assignment.pointCap) {
+          setPointCap(assignment.pointCap);
+        }
+        toast.success('Match reopened in Challonge and local logs');
+        handleSync();
+      } catch (error) {
+        console.error('Failed to reopen match in Challonge:', error);
+        toast.error('Failed to reopen match in Challonge, but local status updated');
+        await updateDoc(doc(db, 'match_assignments', assignment.id), {
+          status: 'logged'
+        });
+      }
+    }
+  };
+
+  const handleStartMatch = async (match: Match) => {
+    if (!user) return;
+    const assignment = assignments.find(a => a.matchId === match.id.toString() && a.assignedToUid === user.uid);
+    if (assignment?.id) {
+      await updateDoc(doc(db, 'match_assignments', assignment.id), {
+        status: 'logged',
+        startTime: serverTimestamp(),
+        setsToWin: currentSet,
+        pointCap: pointCap
+      });
+    }
+    setCurrentMatch(match);
+    if (assignment?.setsToWin) {
+      setCurrentSet(assignment.setsToWin);
+    }
+    if (assignment?.pointCap) {
+      setPointCap(assignment.pointCap);
+    }
+    setScore1(0);
+    setScore2(0);
+    setSetsWon1(0);
+    setSetsWon2(0);
+    setWarning1(0);
+    setWarning2(0);
+    setScoreHistory([{s1: 0, s2: 0, sw1: 0, sw2: 0, w1: 0, w2: 0}]);
+    setHistoryIndex(0);
+    setRefTab('SCORER');
+  };
+
+  const handleFinishMatch = async () => {
+    if (!currentMatch || !tournament || !user) return;
+    
+    setIsFinishing(true);
+    try {
+      const winnerId = setsWon1 > setsWon2 ? currentMatch.player1_id : currentMatch.player2_id;
+      if (winnerId) {
+        const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+        const setsToWin = assignment?.setsToWin || currentSet;
+        const currentPointCap = assignment?.pointCap || pointCap;
+        
+        let reportScore1 = setsWon1;
+        let reportScore2 = setsWon2;
+        
+        if (setsToWin === 1) {
+          // Calculate points from logs for 1-set match
+          const logs = matchLogs.filter(l => l.matchId === currentMatch.id.toString());
+          let p1 = 0;
+          let p2 = 0;
+          logs.forEach(log => {
+            const pts = log.pointsAwarded;
+            if (log.pointType === 'Penalty') {
+              if (log.scoringPlayer === 1) p2 += pts;
+              else p1 += pts;
+            } else if (log.pointType !== 'Warning') {
+              if (log.scoringPlayer === 1) p1 += pts;
+              else p2 += pts;
+            }
+          });
+          reportScore1 = setsWon1 > setsWon2 ? currentPointCap : p1;
+          reportScore2 = setsWon2 > setsWon1 ? currentPointCap : p2;
+        }
+        
+        await updateMatchResult(tournament.id, currentMatch.id, reportScore1, reportScore2, winnerId);
+      }
+      
+      // Update assignment status
+      const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+      if (assignment?.id) {
+        await updateDoc(doc(db, 'match_assignments', assignment.id), {
+          status: 'submitted'
+        });
+      }
+
+      setCurrentMatch(null);
+      setRefTab('DASHBOARD');
+      // Refresh tournament data to show updated state
+      handleSync();
+    } catch (error) {
+      console.error('Failed to update Challonge:', error);
+      setCurrentMatch(null);
+      setRefTab('DASHBOARD');
+    } finally {
+      setIsFinishing(false);
+    }
+  };
+
+  const getPlayerName = (id: number | null) => {
+    if (!id) return 'TBD';
+    const p = tournament?.participants.find(p => p.id === id);
+    return p ? p.name : `Player ${id}`;
+  };
+
+  const getMatchStageName = (match: Match) => {
+    if (match.group_id) return 'Group Stage';
+    
+    const type = tournament?.tournament_type;
+    if (!type) return match.round > 0 ? 'Upper Bracket' : 'Lower Bracket';
+
+    switch (type) {
+      case 'single elimination':
+        return 'Single';
+      case 'double elimination':
+        return match.round > 0 ? 'Upper Bracket' : 'Lower Bracket';
+      case 'round robin':
+        return 'Round Robin';
+      case 'swiss':
+        return 'Swiss';
+      default:
+        return type.split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+    }
+  };
+
+  const recordPoint = async (player: 1 | 2, type: MatchLog['pointType'], pts: number) => {
+    if (!currentMatch || !tournament || !db || !user) return;
+
+    // Check if match is already finished (needed sets won)
+    if (setsWon1 >= currentSet || setsWon2 >= currentSet) return;
+
+    const p1Name = getPlayerName(currentMatch.player1_id);
+    const p2Name = getPlayerName(currentMatch.player2_id);
+    const path = 'match_logs';
+
+    const log: Omit<MatchLog, 'id'> = {
+      timestamp: serverTimestamp(),
+      matchId: currentMatch.id.toString(),
+      tournamentId: tournament.id.toString(),
+      player1Name: p1Name,
+      player2Name: p2Name,
+      pointType: type,
+      scoringPlayer: player,
+      pointsAwarded: pts,
+      refereeId: user.uid,
+    };
+
+    try {
+      const docRef = await addDoc(collection(db, path), log);
+      
+      let newS1 = score1;
+      let newS2 = score2;
+      let newSW1 = setsWon1;
+      let newSW2 = setsWon2;
+      let newW1 = warning1;
+      let newW2 = warning2;
+
+      if (type === 'Penalty') {
+        if (player === 1) newS2 = score2 + pts;
+        else newS1 = score1 + pts;
+      } else if (type === 'Warning') {
+        if (player === 1) newW1++;
+        else newW2++;
+      } else {
+        if (player === 1) newS1 = score1 + pts;
+        else newS2 = score2 + pts;
+      }
+
+      // Check for set win
+      if (newS1 >= pointCap) {
+        newSW1++;
+        newS1 = 0;
+        newS2 = 0;
+      } else if (newS2 >= pointCap) {
+        newSW2++;
+        newS1 = 0;
+        newS2 = 0;
+      }
+
+      setScore1(newS1);
+      setScore2(newS2);
+      setSetsWon1(newSW1);
+      setSetsWon2(newSW2);
+      setWarning1(newW1);
+      setWarning2(newW2);
+      
+      // Update history
+      const newHistory = scoreHistory.slice(0, historyIndex + 1);
+      newHistory.push({s1: newS1, s2: newS2, sw1: newSW1, sw2: newSW2, w1: newW1, w2: newW2, logId: docRef.id, logData: log});
+      setScoreHistory(newHistory);
+      setHistoryIndex(newHistory.length - 1);
+
+    } catch (e) {
+      handleFirestoreError(e, OperationType.CREATE, path);
+    }
+  };
+
+  const handleUndo = async () => {
+    if (historyIndex > 0) {
+      const current = scoreHistory[historyIndex];
+      const prev = scoreHistory[historyIndex - 1];
+      
+      // If there's a logId, we should ideally delete it from Firestore
+      if (current.logId && db) {
+        try {
+          await deleteDoc(doc(db, 'match_logs', current.logId));
+          // Clear the logId in the history so redo knows to re-add it
+          const updatedHistory = [...scoreHistory];
+          updatedHistory[historyIndex] = { ...current, logId: undefined };
+          setScoreHistory(updatedHistory);
+        } catch (e) {
+          console.error("Failed to delete log on undo:", e);
+        }
+      }
+
+      setScore1(prev.s1);
+      setScore2(prev.s2);
+      setSetsWon1(prev.sw1);
+      setSetsWon2(prev.sw2);
+      setWarning1(prev.w1);
+      setWarning2(prev.w2);
+      setHistoryIndex(historyIndex - 1);
+      toast.info('Undo successful');
+    }
+  };
+
+  const handleRedo = async () => {
+    if (historyIndex < scoreHistory.length - 1) {
+      const nextIndex = historyIndex + 1;
+      const next = scoreHistory[nextIndex];
+      
+      // If there's logData but no logId (because it was undone), re-add it
+      if (next.logData && !next.logId && db) {
+        try {
+          const docRef = await addDoc(collection(db, 'match_logs'), next.logData);
+          // Update the history with the new logId
+          const updatedHistory = [...scoreHistory];
+          updatedHistory[nextIndex] = { ...next, logId: docRef.id };
+          setScoreHistory(updatedHistory);
+        } catch (e) {
+          console.error("Failed to re-add log on redo:", e);
+        }
+      }
+
+      setScore1(next.s1);
+      setScore2(next.s2);
+      setWarning1(next.w1);
+      setWarning2(next.w2);
+      setHistoryIndex(nextIndex);
+      toast.info('Redo successful');
+    }
+  };
+
+  const myAssignedMatches = useMemo(() => {
+    if (!tournament || !user) return [];
+    const myIds = assignments.filter(a => a.assignedToUid === user.uid).map(a => a.matchId);
+    return tournament.matches.filter(m => myIds.includes(m.id.toString()));
+  }, [tournament, assignments, user]);
+
+  const availableMatches = useMemo(() => {
+    if (!tournament) return [];
+    const assignedIds = assignments.map(a => a.matchId);
+    return tournament.matches.filter(m => m.state === 'open' && !assignedIds.includes(m.id.toString()));
+  }, [tournament, assignments]);
+
+  const exportToExcel = () => {
+    if (matchLogs.length === 0) return;
+
+    // Tab 1: Match Logs
+    const submittedMatches = tournament?.matches.filter(m => {
+      const a = assignments.find(as => as.matchId === m.id.toString());
+      return a?.status === 'submitted';
+    }) || [];
+
+    const matchLogsData = submittedMatches.map(m => {
+      const logs = matchLogs.filter(l => l.matchId === m.id.toString());
+      const assignment = assignments.find(a => a.matchId === m.id.toString());
+      const setsToWin = assignment?.setsToWin || 1;
+      
+      // Calculate sets won from logs
+      let s1 = 0;
+      let s2 = 0;
+      let p1Points = 0;
+      let p2Points = 0;
+      let lastP1 = 0;
+      let lastP2 = 0;
+      
+      const sortedLogs = [...logs].sort((a, b) => {
+        const t1 = a.timestamp?.seconds || 0;
+        const t2 = b.timestamp?.seconds || 0;
+        return t1 - t2;
+      });
+
+      for (const log of sortedLogs) {
+        const pts = log.pointsAwarded;
+        if (log.pointType === 'Penalty') {
+          if (log.scoringPlayer === 1) p2Points += pts;
+          else p1Points += pts;
+        } else if (log.pointType !== 'Warning') {
+          if (log.scoringPlayer === 1) p1Points += pts;
+          else p2Points += pts;
+        }
+
+        if (p1Points >= 5) {
+          s1++;
+          lastP1 = p1Points;
+          lastP2 = p2Points;
+          p1Points = 0;
+          p2Points = 0;
+        } else if (p2Points >= 5) {
+          s2++;
+          lastP1 = p1Points;
+          lastP2 = p2Points;
+          p1Points = 0;
+          p2Points = 0;
+        }
+      }
+
+      // If match is complete but no sets won (e.g. 1 set match that ended early or points reported)
+      if (s1 === 0 && s2 === 0 && logs.length > 0) {
+        lastP1 = logs.reduce((acc, l) => {
+          if (l.pointType === 'Penalty') return acc + (l.scoringPlayer === 2 ? l.pointsAwarded : 0);
+          return acc + (l.scoringPlayer === 1 ? l.pointsAwarded : 0);
+        }, 0);
+        lastP2 = logs.reduce((acc, l) => {
+          if (l.pointType === 'Penalty') return acc + (l.scoringPlayer === 1 ? l.pointsAwarded : 0);
+          return acc + (l.scoringPlayer === 2 ? l.pointsAwarded : 0);
+        }, 0);
+      }
+
+      let displayS1 = s1;
+      let displayS2 = s2;
+      if (setsToWin === 1) {
+        displayS1 = s1 > s2 ? 5 : lastP1;
+        displayS2 = s2 > s1 ? 5 : lastP2;
+      }
+
+      const winner = displayS1 > displayS2 ? getPlayerName(m.player1_id) : displayS2 > displayS1 ? getPlayerName(m.player2_id) : 'Draw';
+      const referee = allUsers.find(u => u.uid === assignment?.assignedToUid)?.username || assignment?.assignedToUid || 'Unknown';
+      const date = assignment?.timestamp instanceof Timestamp ? assignment.timestamp.toDate().toLocaleString() : '';
+      
+      return {
+        Date: date,
+        Round: m.suggested_play_order || '',
+        'Player 1': getPlayerName(m.player1_id),
+        'Score 1': displayS1,
+        'Player 2': getPlayerName(m.player2_id),
+        'Score 2': displayS2,
+        Winner: winner,
+        Referee: referee
+      };
+    });
+
+    // Tab 2: Player Standings
+    const playerStats: Record<string, any> = {};
+    tournament?.participants.forEach(p => {
+      playerStats[p.id] = {
+        name: p.display_name || p.name,
+        wins: 0,
+        losses: 0,
+        ext: 0,
+        ovr: 0,
+        bur: 0,
+        spn: 0,
+        pen: 0
+      };
+    });
+
+    submittedMatches.forEach(m => {
+      const logs = matchLogs.filter(l => l.matchId === m.id.toString());
+      const s1 = logs.filter(l => l.scoringPlayer === 1).reduce((acc, l) => acc + l.pointsAwarded, 0);
+      const s2 = logs.filter(l => l.scoringPlayer === 2).reduce((acc, l) => acc + l.pointsAwarded, 0);
+      
+      if (m.player1_id && playerStats[m.player1_id]) {
+        if (s1 > s2) playerStats[m.player1_id].wins++;
+        else if (s2 > s1) playerStats[m.player1_id].losses++;
+      }
+      if (m.player2_id && playerStats[m.player2_id]) {
+        if (s2 > s1) playerStats[m.player2_id].wins++;
+        else if (s1 > s2) playerStats[m.player2_id].losses++;
+      }
+
+      logs.forEach(l => {
+        const playerId = l.scoringPlayer === 1 ? m.player1_id : m.player2_id;
+        if (playerId && playerStats[playerId]) {
+          const type = l.pointType.toLowerCase();
+          if (type === 'xtreme') playerStats[playerId].ext++;
+          if (type === 'over') playerStats[playerId].ovr++;
+          if (type === 'burst') playerStats[playerId].bur++;
+          if (type === 'spin') playerStats[playerId].spn++;
+          if (type === 'penalty') playerStats[playerId].pen++;
+        }
+      });
+    });
+
+    const standingsData = Object.values(playerStats)
+      .sort((a, b) => b.wins - a.wins || b.ext - a.ext)
+      .map(p => ({
+        'Blader Name': p.name,
+        Wins: p.wins,
+        Losses: p.losses,
+        'EXT (Extreme - 3pts)': p.ext,
+        'OVR (Over - 2pts)': p.ovr,
+        'BUR (Burst - 2pts)': p.bur,
+        'SPN (Spin - 1pt)': p.spn,
+        PEN: p.pen
+      }));
+
+    // Tab 3: Event Totals
+    const totals = { ext: 0, ovr: 0, bur: 0, spn: 0, pen: 0 };
+    matchLogs.forEach(l => {
+      const type = l.pointType.toLowerCase();
+      if (type === 'xtreme') totals.ext++;
+      if (type === 'over') totals.ovr++;
+      if (type === 'burst') totals.bur++;
+      if (type === 'spin') totals.spn++;
+      if (type === 'penalty') totals.pen++;
+    });
+
+    const totalsData = [
+      { 'Stat Category': 'EXT (Extreme Finish - 3pts)', 'Total Occurrences': totals.ext },
+      { 'Stat Category': 'OVR (Over Finish - 2pts)', 'Total Occurrences': totals.ovr },
+      { 'Stat Category': 'BUR (Burst Finish - 2pts)', 'Total Occurrences': totals.bur },
+      { 'Stat Category': 'SPN (Spin Finish - 1pt)', 'Total Occurrences': totals.spn },
+      { 'Stat Category': 'PEN (Penalty)', 'Total Occurrences': totals.pen },
+      { 'Stat Category': 'Total Matches Played', 'Total Occurrences': submittedMatches.length }
+    ];
+
+    // Tab 4: Raw Logs
+    const rawLogsData = matchLogs.map(l => ({
+      Timestamp: l.timestamp instanceof Timestamp ? l.timestamp.toDate().toLocaleString() : '',
+      'Match ID': l.matchId,
+      'Player 1': l.player1Name,
+      'Player 2': l.player2Name,
+      'Scoring Player': l.scoringPlayer,
+      'Point Type': l.pointType,
+      'Points Awarded': l.pointsAwarded,
+      Referee: allUsers.find(u => u.uid === l.refereeId)?.username || l.refereeId
+    }));
+
+    const wb = XLSX.utils.book_new();
+    const ws1 = XLSX.utils.json_to_sheet(matchLogsData);
+    const ws2 = XLSX.utils.json_to_sheet(standingsData);
+    const ws3 = XLSX.utils.json_to_sheet(totalsData);
+    const ws4 = XLSX.utils.json_to_sheet(rawLogsData);
+
+    XLSX.utils.book_append_sheet(wb, ws1, "Match Summaries");
+    XLSX.utils.book_append_sheet(wb, ws2, "Player Standings");
+    XLSX.utils.book_append_sheet(wb, ws3, "Event Totals");
+    XLSX.utils.book_append_sheet(wb, ws4, "Raw Point Logs");
+
+    XLSX.writeFile(wb, `clash_stats_export_${new Date().getTime()}.xlsx`);
+  };
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <RefreshCw className="text-primary animate-spin w-12 h-12" />
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center p-4">
+        <div className="bg-card p-8 rounded-3xl border border-border max-w-md w-full shadow-2xl">
+          <div className="flex justify-center mb-8">
+            <Logo className="w-48 h-auto text-white" />
+          </div>
+          <h1 className="text-3xl font-black text-white text-center mb-2 tracking-tight">CLASH STATS PRO</h1>
+          <p className="text-muted-foreground text-center mb-10 text-sm">Auckland Beyblade Open Management</p>
+          
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Username</label>
+              <input 
+                type="text" 
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                placeholder="Enter username"
+                required
+              />
+            </div>
+            <div>
+              <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Password</label>
+              <input 
+                type="password" 
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                placeholder="Enter password"
+                required
+              />
+            </div>
+            {authError && (
+              <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-500 text-xs">
+                <AlertCircle size={14} />
+                {authError}
+              </div>
+            )}
+            <button 
+              type="submit"
+              disabled={isLoggingIn}
+              className="bg-primary hover:bg-accent disabled:opacity-50 text-white px-8 py-4 rounded-xl font-bold transition-all w-full flex items-center justify-center gap-3 shadow-lg shadow-primary/20"
+            >
+              {isLoggingIn ? <RefreshCw className="animate-spin" size={20} /> : <LogIn size={20} />}
+              Sign In
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-background text-foreground font-sans selection:bg-primary/30">
+      <Toaster position="top-right" theme="dark" closeButton richColors />
+      {/* Sticky Header */}
+      <header className={cn(
+        "fixed top-0 left-0 right-0 z-50 bg-card/80 backdrop-blur-md border-b border-border px-2 sm:px-4 py-1.5 sm:py-2 md:py-3",
+        refTab === 'SCORER' && "py-1 sm:py-1"
+      )}>
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-1 sm:gap-2 md:gap-4">
+          <div className="flex items-center gap-1.5 sm:gap-2 md:gap-3">
+            {viewMode === 'REF' && refTab === 'SCORER' && (
+              <button 
+                onClick={() => setRefTab('DASHBOARD')}
+                className="p-1.5 sm:p-2 bg-background border border-border rounded-lg text-muted-foreground hover:text-white transition-all mr-1 sm:mr-2"
+                title="Back to Dashboard"
+              >
+                <ArrowLeft size={14} className="sm:size-[18px]" />
+              </button>
+            )}
+            <Logo className={cn(
+              "w-16 sm:w-20 md:w-28 h-auto text-white",
+              refTab === 'SCORER' && "w-14 sm:w-16"
+            )} />
+            <div className="hidden xs:block">
+              <h1 className={cn(
+                "text-[10px] sm:text-xs md:text-xl font-bold tracking-tight text-white leading-none",
+                refTab === 'SCORER' && "text-[8px] sm:text-[10px]"
+              )}>CLASH STATS</h1>
+              <div className="flex items-center gap-1 md:gap-2 mt-0.5 md:mt-1">
+                <span className={cn(
+                  "text-[6px] sm:text-[8px] md:text-[10px] uppercase tracking-widest text-yellow-400 font-semibold truncate max-w-[40px] sm:max-w-[60px] md:max-w-none",
+                  refTab === 'SCORER' && "text-[5px] sm:text-[6px]"
+                )}>
+                  {userProfile?.username || 'User'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1 md:gap-2 bg-background p-0.5 sm:p-1 rounded-lg border border-border">
+            {(userProfile?.role === 'admin' || userProfile?.role === 'referee' || userProfile?.permissions?.can_ref_matches) && (
+              <button 
+                onClick={() => setViewMode('REF')}
+                className={cn(
+                  "px-1.5 sm:px-2 md:px-4 py-0.5 sm:py-1 md:py-1.5 rounded-md text-[8px] sm:text-[10px] md:text-sm font-medium transition-all flex items-center gap-1 md:gap-2",
+                  viewMode === 'REF' ? "bg-primary text-white shadow-sm" : "text-muted-foreground hover:text-white"
+                )}
+              >
+                <User size={12} className="sm:size-[16px]" />
+                Ref
+              </button>
+            )}
+            {(userProfile?.role === 'admin' || userProfile?.permissions?.can_assign_matches || userProfile?.permissions?.can_manage_users || userProfile?.permissions?.can_view_logs) && (
+              <button 
+                onClick={() => setViewMode('OPS')}
+                className={cn(
+                  "px-1.5 sm:px-2 md:px-4 py-0.5 sm:py-1 md:py-1.5 rounded-md text-[8px] sm:text-[10px] md:text-sm font-medium transition-all flex items-center gap-1 md:gap-2",
+                  viewMode === 'OPS' ? "bg-primary text-white shadow-sm" : "text-muted-foreground hover:text-white"
+                )}
+              >
+                <LayoutDashboard size={12} className="sm:size-[16px]" />
+                Ops
+              </button>
+            )}
+            <button 
+              className="p-1 sm:p-1.5 md:p-2 bg-background border border-border rounded-md text-muted-foreground hover:text-white transition-all"
+              title="Settings"
+            >
+              <Settings size={12} className="sm:size-[16px]" />
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 md:gap-4">
+            <div className="hidden sm:flex items-center gap-3 bg-border/50 px-3 py-1.5 rounded-full border border-border/50">
+              <div className={cn(
+                "w-2.5 h-2.5 rounded-full shadow-[0_0_8px]",
+                syncStatus === 'success' ? "bg-primary shadow-primary/50" : 
+                syncStatus === 'error' ? "bg-red-500 shadow-red-500/50" : "bg-muted-foreground shadow-muted-foreground/50"
+              )} />
+              <span className="text-xs font-mono text-muted-foreground">
+                {tournament ? tournament.name.substring(0, 15) + '...' : 'Disconnected'}
+              </span>
+            </div>
+            <button 
+              onClick={handleLogout}
+              className="p-1.5 md:p-2 text-muted-foreground hover:text-white transition-colors"
+              title="Logout"
+            >
+              <LogOut size={20} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className={cn(
+        "pt-[70px] sm:pt-[84px] md:pt-[100px] pb-6 sm:pb-12 px-2 sm:px-4 max-w-7xl mx-auto",
+        refTab === 'SCORER' && "pt-[50px] sm:pt-[55px] pb-2 sm:pb-2"
+      )}>
+        <AnimatePresence mode="wait">
+          {viewMode === 'REF' ? (
+            <motion.div 
+              key="ref"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className={cn(
+                "space-y-4 sm:space-y-6",
+                refTab === 'SCORER' && "space-y-2 sm:space-y-4"
+              )}
+            >
+              {/* Ref Mode Tab Switcher */}
+              <div className="flex items-center gap-2 md:gap-4 mb-2">
+                <button 
+                  onClick={() => setRefTab('DASHBOARD')}
+                  className={cn(
+                    "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                    refTab === 'DASHBOARD' 
+                      ? "bg-primary border-primary text-white shadow-lg shadow-primary/40" 
+                      : "bg-card border-border text-muted-foreground hover:border-border/80"
+                  )}
+                >
+                  <LayoutDashboard size={18} />
+                  Dashboard
+                </button>
+                <button 
+                  onClick={() => setRefTab('SCORER')}
+                  disabled={!currentMatch}
+                  className={cn(
+                    "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                    refTab === 'SCORER' 
+                      ? "bg-primary border-primary text-white shadow-lg shadow-primary/40" 
+                      : "bg-card border-border text-muted-foreground hover:border-border/80 disabled:opacity-30 disabled:cursor-not-allowed"
+                  )}
+                >
+                  <Target size={18} />
+                  Scorer
+                </button>
+              </div>
+
+              {refTab === 'DASHBOARD' ? (
+                <div className="space-y-8">
+                  {/* Dashboard Header */}
+                  <div className="bg-card p-6 md:p-8 rounded-[32px] md:rounded-[40px] border border-border shadow-2xl relative overflow-hidden">
+                    <div className="absolute top-0 right-0 p-8 opacity-5">
+                      <LayoutDashboard size={120} />
+                    </div>
+                    <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6 md:gap-8">
+                      <div>
+                        <h2 className="text-2xl md:text-4xl font-black text-white tracking-tighter mb-2 uppercase">Ref Dashboard</h2>
+                        <p className="text-sm md:text-base text-muted-foreground font-medium">Manage your assignments and track performance.</p>
+                      </div>
+                      <button 
+                        onClick={handleManualSyncRef}
+                        disabled={isSyncingRef}
+                        className="w-full md:w-auto bg-primary hover:bg-accent text-white px-6 md:px-8 py-3 md:py-4 rounded-2xl font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-3 shadow-xl shadow-primary/40"
+                      >
+                        <RefreshCw className={cn(isSyncingRef && "animate-spin")} size={18} />
+                        {isSyncingRef ? 'Syncing...' : 'Sync Assignments'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Available Matches - Moved here */}
+                  {availableMatches.length > 0 && (
+                    <section className="bg-card/50 p-6 rounded-[32px] border border-border/50">
+                      <div className="flex items-center gap-3 mb-6 px-2">
+                        <div className="p-2 bg-primary/20 rounded-lg">
+                          <Hand className="text-yellow-400" size={20} />
+                        </div>
+                        <h3 className="text-xl font-black text-white uppercase tracking-tight">Available to Grab</h3>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {availableMatches.map(m => (
+                          <button 
+                            key={m.id}
+                            onClick={() => assignMatch(m.id, user.uid)}
+                            className="bg-card p-5 rounded-2xl border border-border flex items-center justify-between hover:border-primary/50 transition-all group"
+                          >
+                            <div className="flex items-center gap-4">
+                              <div className="w-10 h-10 bg-background rounded-xl flex items-center justify-center border border-border group-hover:bg-primary/10 group-hover:border-primary/50 transition-all">
+                                <Sword size={18} className="text-muted-foreground group-hover:text-yellow-400" />
+                              </div>
+                              <div className="text-left">
+                                <p className="text-sm font-black text-white uppercase truncate max-w-[150px]">{getPlayerName(m.player1_id)} vs {getPlayerName(m.player2_id)}</p>
+                                <div className="flex items-center gap-2 mt-0.5">
+                                  <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">#{m.id}</p>
+                                  <span className={cn(
+                                    "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
+                                    m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
+                                  )}>
+                                    {getMatchStageName(m)}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="bg-background px-4 py-2 rounded-xl text-[10px] font-black text-muted-foreground group-hover:bg-primary group-hover:text-white transition-all uppercase tracking-widest">
+                              Grab
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  <div className="space-y-8">
+                    {/* My Assignments */}
+                    <section>
+                      <div className="flex items-center justify-between mb-6 px-2">
+                        <div className="flex items-center gap-3">
+                          <div className="p-2 bg-primary/20 rounded-lg">
+                            <Clock className="text-yellow-400" size={20} />
+                          </div>
+                          <h3 className="text-xl font-black text-white uppercase tracking-tight">My Assignments</h3>
+                        </div>
+                        <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-widest">
+                          {myAssignedMatches.filter(m => {
+                            const a = assignments.find(as => as.matchId === m.id.toString() && as.assignedToUid === user.uid);
+                            return a?.status !== 'submitted';
+                          }).length} Active
+                        </span>
+                      </div>
+                      <div className="space-y-4">
+                        {myAssignedMatches.filter(m => {
+                          const assignment = assignments.find(a => a.matchId === m.id.toString() && a.assignedToUid === user.uid);
+                          return assignment; // Show all assignments
+                        }).sort((a, b) => {
+                          const asA = assignments.find(as => as.matchId === a.id.toString() && as.assignedToUid === user.uid);
+                          const asB = assignments.find(as => as.matchId === b.id.toString() && as.assignedToUid === user.uid);
+                          // Active ones first
+                          if (asA?.status === 'submitted' && asB?.status !== 'submitted') return 1;
+                          if (asA?.status !== 'submitted' && asB?.status === 'submitted') return -1;
+                          return 0;
+                        }).map(m => {
+                          const assignment = assignments.find(a => a.matchId === m.id.toString() && a.assignedToUid === user.uid);
+                          const isLogged = assignment?.status === 'logged';
+                          const isSubmitted = assignment?.status === 'submitted';
+                          return (
+                            <div key={m.id} className={cn(
+                              "bg-card p-6 rounded-3xl border transition-all group relative overflow-hidden",
+                              isLogged ? "border-amber-500/50 shadow-lg shadow-amber-900/10" : 
+                              isSubmitted ? "border-border opacity-60" :
+                              "border-border shadow-xl hover:border-primary/30"
+                            )}>
+                              {isLogged && (
+                                <div className="absolute top-0 left-0 w-1 h-full bg-amber-500" />
+                              )}
+                              <div className="flex justify-between items-start mb-6">
+                                <div className="flex items-center gap-2">
+                                  <span className={cn(
+                                    "text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest flex items-center gap-1.5",
+                                    isLogged ? "bg-amber-500/10 text-amber-500" : 
+                                    isSubmitted ? "bg-blue-500/10 text-blue-500" :
+                                    assignment?.status === 'assigned' ? "bg-blue-500/10 text-blue-400" :
+                                    "bg-yellow-400/10 text-yellow-400"
+                                  )}>
+                                    {isLogged ? (
+                                      <>
+                                        <div className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                                        LOGGED
+                                      </>
+                                    ) : isSubmitted ? (
+                                      <>
+                                        <CheckCircle2 size={10} />
+                                        SUBMITTED
+                                      </>
+                                    ) : assignment?.status === 'assigned' ? (
+                                      <>
+                                        <Clock size={10} />
+                                        ASSIGNED
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Hand size={10} />
+                                        GRABBED
+                                      </>
+                                    )}
+                                  </span>
+                                </div>
+                                <div className="text-[10px] font-mono text-muted-foreground flex items-center gap-2">
+                                  <span className={cn(
+                                    "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
+                                    m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
+                                  )}>
+                                    {getMatchStageName(m)}
+                                  </span>
+                                  MATCH #{m.id}
+                                </div>
+                              </div>
+                              <div className="flex items-center justify-between gap-4 mb-8">
+                                <div className="flex-1 text-center">
+                                  <p className="text-lg font-black text-white uppercase truncate">{getPlayerName(m.player1_id)}</p>
+                                  <p className="text-[10px] text-muted-foreground font-bold mt-1">PLAYER 1</p>
+                                </div>
+                                <div className="flex flex-col items-center">
+                                  <div className="text-xs font-black text-muted-foreground italic mb-1">VS</div>
+                                  <div className="w-px h-4 bg-border" />
+                                </div>
+                                <div className="flex-1 text-center">
+                                  <p className="text-lg font-black text-white uppercase truncate">{getPlayerName(m.player2_id)}</p>
+                                  <p className="text-[10px] text-muted-foreground font-bold mt-1">PLAYER 2</p>
+                                </div>
+                              </div>
+                              {!isSubmitted ? (
+                                <button 
+                                  onClick={() => handleStartMatch(m)}
+                                  className={cn(
+                                    "w-full px-6 py-4 rounded-2xl font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-3 border",
+                                    isLogged 
+                                      ? "bg-amber-600 border-amber-500 text-white hover:bg-amber-500 shadow-lg shadow-amber-900/20" 
+                                      : "bg-background border-border text-muted-foreground hover:text-white hover:bg-primary hover:border-primary"
+                                  )}
+                                >
+                                  {isLogged ? <RefreshCw className="animate-spin" size={18} /> : <Sword size={18} />}
+                                  {isLogged ? 'Resume Scoring' : 'Start Match'}
+                                </button>
+                              ) : (
+                                <div className="w-full px-6 py-4 rounded-2xl bg-background border border-border text-muted-foreground font-black text-xs uppercase tracking-widest flex items-center justify-center gap-3">
+                                  <CheckCircle2 size={18} />
+                                  Match Completed
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                        {myAssignedMatches.length === 0 && (
+                          <div className="bg-card/50 border-2 border-dashed border-border rounded-3xl p-12 text-center">
+                            <p className="text-muted-foreground font-bold italic">No active assignments.</p>
+                            <p className="text-[10px] text-muted-foreground uppercase tracking-widest mt-2">Grab a match from the list below</p>
+                          </div>
+                        )}
+                      </div>
+                    </section>
+
+                    {/* Recent Matches - Removed as per request */}
+                  </div>
+                </div>
+              ) : (
+                /* Scorer Mode View */
+                <div className="max-w-5xl mx-auto h-full flex flex-col">
+                  {currentMatch ? (
+                    <div className="flex-1 flex flex-col gap-2 sm:gap-4 min-h-0 py-2">
+                      {/* Compact Header */}
+                      <div className="flex items-center justify-between px-2 sm:px-4 shrink-0">
+                        <button 
+                          onClick={() => setRefTab('DASHBOARD')}
+                          className="p-1.5 sm:p-2 bg-card border border-border rounded-lg sm:rounded-xl text-muted-foreground hover:text-white transition-all"
+                        >
+                          <ArrowRight className="rotate-180" size={16} />
+                        </button>
+                        <div className="flex items-center gap-2 sm:gap-3">
+                          <span className="text-[8px] sm:text-[10px] font-black bg-primary/20 text-primary px-1.5 py-0.5 rounded-full uppercase tracking-widest">MATCH #{currentMatch.id}</span>
+                          <span className="text-[8px] sm:text-[10px] font-black text-muted-foreground uppercase tracking-widest">{getMatchStageName(currentMatch)}</span>
+                        </div>
+                        <button 
+                          onClick={() => setIsSwapped(!isSwapped)}
+                          className="p-1.5 sm:p-2 bg-card border border-border rounded-lg sm:rounded-xl text-muted-foreground hover:text-primary transition-all"
+                        >
+                          <ArrowLeftRight size={16} />
+                        </button>
+                      </div>
+
+                      {/* Main Scorer Container */}
+                      <div className="relative flex-1 grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3 min-h-0 px-2 sm:px-0">
+                        {/* Player 1 Side (Left) */}
+                        <div className={cn(
+                          "relative bg-card rounded-2xl sm:rounded-[24px] border border-border p-2 sm:p-3 overflow-hidden transition-all duration-500 flex flex-col justify-center min-h-0",
+                          (isSwapped ? score2 : score1) >= 5 ? "ring-2 sm:ring-4 ring-primary/50" : ""
+                        )}>
+                          {/* Background Large Score */}
+                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.03] select-none">
+                            <span className="text-[100px] sm:text-[120px] font-black leading-none">{isSwapped ? score2 : score1}</span>
+                          </div>
+
+                          <div className="relative z-10 flex flex-col h-full justify-between gap-1 sm:gap-2">
+                            {/* Player Info */}
+                            <div className="flex items-center justify-between gap-1 sm:gap-1.5">
+                              <div className="bg-background/80 backdrop-blur-sm px-2 py-1 sm:px-2 sm:py-1 rounded-lg sm:rounded-xl border border-border flex items-center gap-1.5 sm:gap-2 overflow-hidden">
+                                  <span className="text-[10px] sm:text-[11px] font-black text-white uppercase tracking-tight truncate max-w-[60px] sm:max-w-[80px]">
+                                  {getPlayerName(isSwapped ? currentMatch.player2_id : currentMatch.player1_id)}
+                                </span>
+                                <div className="flex gap-0.5 shrink-0">
+                                  {[...Array(pointCap)].map((_, i) => (
+                                    <div key={i} className={cn(
+                                      "w-1 sm:w-1.25 h-1 sm:h-1.25 rounded-full",
+                                      i < (isSwapped ? score2 : score1) ? "bg-primary" : "bg-border/50"
+                                    )} />
+                                  ))}
+                                </div>
+                              </div>
+                              
+                              {/* Warning Indicator */}
+                              <div className="flex items-center gap-1 sm:gap-1.5">
+                                <div className="flex gap-0.5 sm:gap-0.5">
+                                  {[...Array(3)].map((_, i) => (
+                                    <div key={i} className={cn(
+                                      "w-1 h-1 sm:w-1.25 sm:h-1.25 rounded-full border border-amber-500/30",
+                                      i < (isSwapped ? warning2 : warning1) ? "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.5)]" : "bg-transparent"
+                                    )} />
+                                  ))}
+                                </div>
+                                <span className="text-[6px] sm:text-[7px] font-black text-amber-500 uppercase tracking-widest">WRN</span>
+                              </div>
+                            </div>
+
+                            {/* Score and Main Actions */}
+                            <div className="flex items-center justify-between gap-2 sm:gap-2">
+                              <div className="grid grid-cols-3 gap-1 sm:gap-1">
+                                <ScoreButton label="EXT" pts={3} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Xtreme', 3)} />
+                                <ScoreButton label="OVR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Over', 2)} />
+                                <ScoreButton 
+                                  label="WRN" 
+                                  pts={0} 
+                                  variant="blue" 
+                                  onClick={() => recordPoint(isSwapped ? 2 : 1, 'Warning', 0)} 
+                                  className="bg-amber-500/10 border-amber-500/30 text-amber-500 hover:bg-amber-500/20"
+                                />
+                                <ScoreButton label="BUR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Burst', 2)} />
+                                <ScoreButton label="SPN" pts={1} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Spin', 1)} />
+                                <ScoreButton 
+                                  label="PEN" 
+                                  pts={1} 
+                                  variant="blue" 
+                                  onClick={() => recordPoint(isSwapped ? 2 : 1, 'Penalty', 1)} 
+                                  className="bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20"
+                                />
+                              </div>
+                              <div className="flex-1 flex flex-col items-center justify-center gap-1 sm:gap-1">
+                                <div className="flex flex-col items-center">
+                                  <span className={cn(
+                                    "text-5xl sm:text-6xl font-black tabular-nums transition-all duration-500",
+                                    (isSwapped ? score2 : score1) >= pointCap ? "text-primary scale-110 drop-shadow-[0_0_20px_rgba(168,85,247,0.4)]" : "text-white"
+                                  )}>
+                                    {isSwapped ? score2 : score1}
+                                  </span>
+                                  <div className="flex gap-1 mt-1">
+                                    {currentSet > 1 && [...Array(currentSet)].map((_, i) => (
+                                      <motion.div
+                                        key={i}
+                                        initial={false}
+                                        animate={{ 
+                                          scale: i < (isSwapped ? setsWon2 : setsWon1) ? [1, 1.2, 1] : 1,
+                                          opacity: i < (isSwapped ? setsWon2 : setsWon1) ? 1 : 0.3
+                                        }}
+                                        transition={{ duration: 0.3 }}
+                                      >
+                                        <Heart 
+                                          size={14} 
+                                          className={cn(
+                                            "transition-all duration-300",
+                                            i < (isSwapped ? setsWon2 : setsWon1) 
+                                              ? "fill-primary text-primary drop-shadow-[0_0_8px_rgba(var(--primary),0.6)]" 
+                                              : "text-muted-foreground fill-transparent"
+                                          )} 
+                                        />
+                                      </motion.div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Player 2 Side (Right) */}
+                        <div className={cn(
+                          "relative bg-card rounded-2xl sm:rounded-[24px] border border-border p-2 sm:p-3 overflow-hidden transition-all duration-500 flex flex-col justify-center min-h-0",
+                          (isSwapped ? score1 : score2) >= pointCap ? "ring-2 sm:ring-4 ring-red-500/50" : ""
+                        )}>
+                          {/* Background Large Score */}
+                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-[0.03] select-none">
+                            <span className="text-[100px] sm:text-[120px] font-black leading-none">{isSwapped ? score1 : score2}</span>
+                          </div>
+
+                          <div className="relative z-10 flex flex-col h-full justify-between gap-1 sm:gap-2">
+                            {/* Player Info */}
+                            <div className="flex items-center justify-between gap-1 sm:gap-1.5 flex-row-reverse">
+                              <div className="bg-background/80 backdrop-blur-sm px-2 py-1 sm:px-2 sm:py-1 rounded-lg sm:rounded-xl border border-border flex items-center gap-1.5 sm:gap-2 overflow-hidden">
+                                <div className="flex gap-0.5 shrink-0">
+                                  {[...Array(pointCap)].map((_, i) => (
+                                    <div key={i} className={cn(
+                                      "w-1 sm:w-1.25 h-1 sm:h-1.25 rounded-full",
+                                      i < (isSwapped ? score1 : score2) ? "bg-red-500" : "bg-border/50"
+                                    )} />
+                                  ))}
+                                </div>
+                                <span className="text-[10px] sm:text-[11px] font-black text-white uppercase tracking-tight truncate max-w-[60px] sm:max-w-[80px]">
+                                  {getPlayerName(isSwapped ? currentMatch.player1_id : currentMatch.player2_id)}
+                                </span>
+                              </div>
+
+                              {/* Warning Indicator */}
+                              <div className="flex items-center gap-1 sm:gap-1.5 flex-row-reverse">
+                                <div className="flex gap-0.5 sm:gap-0.5">
+                                  {[...Array(3)].map((_, i) => (
+                                    <div key={i} className={cn(
+                                      "w-1 h-1 sm:w-1.25 sm:h-1.25 rounded-full border border-amber-500/30",
+                                      i < (isSwapped ? warning1 : warning2) ? "bg-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.5)]" : "bg-transparent"
+                                    )} />
+                                  ))}
+                                </div>
+                                <span className="text-[6px] sm:text-[7px] font-black text-amber-500 uppercase tracking-widest">WRN</span>
+                              </div>
+                            </div>
+
+                            {/* Score and Main Actions */}
+                            <div className="flex items-center justify-between gap-2 sm:gap-2 flex-row-reverse">
+                              <div className="grid grid-cols-3 gap-1 sm:gap-1">
+                                <ScoreButton 
+                                  label="WRN" 
+                                  pts={0} 
+                                  variant="red" 
+                                  onClick={() => recordPoint(isSwapped ? 1 : 2, 'Warning', 0)} 
+                                  className="bg-amber-500/10 border-amber-500/30 text-amber-500 hover:bg-amber-500/20"
+                                />
+                                <ScoreButton label="OVR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Over', 2)} />
+                                <ScoreButton label="EXT" pts={3} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Xtreme', 3)} />
+                                <ScoreButton 
+                                  label="PEN" 
+                                  pts={1} 
+                                  variant="red" 
+                                  onClick={() => recordPoint(isSwapped ? 1 : 2, 'Penalty', 1)} 
+                                  className="bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20"
+                                />
+                                <ScoreButton label="SPN" pts={1} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Spin', 1)} />
+                                <ScoreButton label="BUR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Burst', 2)} />
+                              </div>
+                              <div className="flex-1 flex flex-col items-center justify-center gap-1 sm:gap-1">
+                                <div className="flex flex-col items-center">
+                                  <span className={cn(
+                                    "text-5xl sm:text-6xl font-black tabular-nums transition-all duration-500",
+                                    (isSwapped ? score1 : score2) >= pointCap ? "text-red-500 scale-110 drop-shadow-[0_0_20px_rgba(239,68,68,0.4)]" : "text-white"
+                                  )}>
+                                    {isSwapped ? score1 : score2}
+                                  </span>
+                                  <div className="flex gap-1 mt-1">
+                                    {currentSet > 1 && [...Array(currentSet)].map((_, i) => (
+                                      <motion.div
+                                        key={i}
+                                        initial={false}
+                                        animate={{ 
+                                          scale: i < (isSwapped ? setsWon1 : setsWon2) ? [1, 1.2, 1] : 1,
+                                          opacity: i < (isSwapped ? setsWon1 : setsWon2) ? 1 : 0.3
+                                        }}
+                                        transition={{ duration: 0.3 }}
+                                      >
+                                        <Heart 
+                                          size={14} 
+                                          className={cn(
+                                            "transition-all duration-300",
+                                            i < (isSwapped ? setsWon1 : setsWon2) 
+                                              ? "fill-red-500 text-red-500 drop-shadow-[0_0_8px_rgba(239,68,68,0.6)]" 
+                                              : "text-muted-foreground fill-transparent"
+                                          )} 
+                                        />
+                                      </motion.div>
+                                    ))}
+                                  </div>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Set Indicator (Floating in the middle) */}
+                        <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-20 flex flex-col items-center gap-2">
+                          <div className="bg-card border border-border p-2 rounded-2xl shadow-xl flex flex-col items-center min-w-[80px]">
+                            <span className="text-[8px] font-black text-muted-foreground uppercase tracking-widest mb-1">Sets</span>
+                            <div className="flex items-center gap-2">
+                              <button 
+                                onClick={() => handleSetCurrentSet(Math.max(1, currentSet - 1))}
+                                className="w-6 h-6 bg-background border border-border rounded-lg flex items-center justify-center text-muted-foreground hover:text-white"
+                              >
+                                -
+                              </button>
+                              <span className="text-sm font-black text-white w-4 text-center">{currentSet}</span>
+                              <button 
+                                onClick={() => handleSetCurrentSet(currentSet + 1)}
+                                className="w-6 h-6 bg-background border border-border rounded-lg flex items-center justify-center text-muted-foreground hover:text-white"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="bg-card border border-border p-2 rounded-2xl shadow-xl flex flex-col items-center min-w-[80px]">
+                            <span className="text-[8px] font-black text-muted-foreground uppercase tracking-widest mb-1">Point Cap</span>
+                            <div className="flex items-center gap-2">
+                              <button 
+                                onClick={() => handleSetPointCap(Math.max(1, pointCap - 1))}
+                                className="w-6 h-6 bg-background border border-border rounded-lg flex items-center justify-center text-muted-foreground hover:text-white"
+                              >
+                                -
+                              </button>
+                              <span className="text-sm font-black text-white w-4 text-center">{pointCap}</span>
+                              <button 
+                                onClick={() => handleSetPointCap(pointCap + 1)}
+                                className="w-6 h-6 bg-background border border-border rounded-lg flex items-center justify-center text-muted-foreground hover:text-white"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                          
+                          <button 
+                            onClick={handleUndo}
+                            disabled={historyIndex <= 0}
+                            className="bg-card border border-border px-4 py-2 rounded-xl text-muted-foreground hover:text-white disabled:opacity-30 transition-all flex items-center gap-2 shadow-lg"
+                          >
+                            <ArrowLeft size={14} />
+                            <span className="text-[10px] font-black uppercase tracking-widest">Undo</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Finish Match Button */}
+                      {(setsWon1 >= currentSet || setsWon2 >= currentSet) && (
+                        <motion.div 
+                          initial={{ opacity: 0, y: 20 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="flex justify-center pt-4"
+                        >
+                          <button 
+                            onClick={handleFinishMatch}
+                            disabled={isFinishing}
+                            className="bg-primary hover:bg-primary/80 text-white px-12 py-5 rounded-[24px] font-black text-sm uppercase tracking-[0.2em] transition-all shadow-2xl shadow-primary/40 flex items-center gap-4 group"
+                          >
+                            {isFinishing ? <RefreshCw className="animate-spin" size={20} /> : <CheckCircle2 size={20} className="group-hover:scale-110 transition-transform" />}
+                            {isFinishing ? 'SUBMITTING...' : 'FINISH MATCH'}
+                          </button>
+                        </motion.div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="bg-card p-12 rounded-[40px] border border-border text-center">
+                      <p className="text-muted-foreground font-bold italic">No active match to score.</p>
+                      <button 
+                        onClick={() => setRefTab('DASHBOARD')}
+                        className="mt-6 bg-primary text-white px-8 py-3 rounded-2xl font-black text-xs uppercase tracking-widest"
+                      >
+                        Back to Dashboard
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </motion.div>
+          ) : (
+            <motion.div 
+              key="ops"
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -20 }}
+              className="space-y-8"
+            >
+              {/* Ops Header */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                <div className="bg-card p-6 rounded-3xl border border-border shadow-xl">
+                  <div className="flex items-center gap-3 mb-6">
+                    <div className="p-2 bg-primary/20 rounded-lg">
+                      <LayoutDashboard className="text-yellow-400" size={20} />
+                    </div>
+                    <h3 className="text-lg font-bold text-white">Tournament Sync</h3>
+                  </div>
+                  <div className="flex gap-2">
+                    <input 
+                      type="text"
+                      value={tournamentId}
+                      onChange={(e) => setTournamentId(e.target.value)}
+                      placeholder="Challonge ID"
+                      className="flex-1 bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
+                    />
+                    <button 
+                      onClick={handleSync}
+                      disabled={isSyncing}
+                      className="bg-primary hover:bg-primary/80 disabled:opacity-50 text-white px-6 py-3 rounded-xl font-bold text-sm transition-all"
+                    >
+                      {isSyncing ? <RefreshCw className="animate-spin" size={18} /> : <RefreshCw size={18} />}
+                    </button>
+                  </div>
+                  {syncStatus === 'error' && authError && (
+                    <p className="mt-2 text-[10px] text-red-500 font-bold flex items-center gap-1">
+                      <AlertCircle size={10} />
+                      {authError}
+                    </p>
+                  )}
+                </div>
+
+                <div className="bg-card p-6 rounded-3xl border border-border shadow-xl flex flex-col justify-between">
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="p-2 bg-primary/20 rounded-lg">
+                      <UserPlus className="text-yellow-400" size={20} />
+                    </div>
+                    <h3 className="text-lg font-bold text-white">Active Referees</h3>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {allUsers.filter(u => u.role === 'referee' || customRoles.some(r => r.name === u.role)).map(u => (
+                      <span key={u.uid} className="bg-background border border-border px-3 py-1.5 rounded-lg text-xs font-bold text-muted-foreground">
+                        {u.username}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-card p-6 rounded-3xl border border-border shadow-xl flex flex-col justify-between">
+                  <div className="flex items-center gap-3 mb-4">
+                    <div className="p-2 bg-primary/20 rounded-lg">
+                      <Download className="text-yellow-400" size={20} />
+                    </div>
+                    <h3 className="text-lg font-bold text-white">Export Logs</h3>
+                  </div>
+                  <button 
+                    onClick={exportToExcel}
+                    className="w-full bg-white hover:bg-white/90 text-black px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2"
+                  >
+                    <Download size={16} />
+                    DOWNLOAD XLSX
+                  </button>
+                </div>
+              </div>
+
+              {/* Ops Tabs */}
+              <div className="flex items-center gap-2 md:gap-4 mb-2">
+                {(userProfile?.role === 'admin' || userProfile?.permissions?.can_assign_matches) && (
+                  <button 
+                    onClick={() => setOpsTab('ASSIGNMENTS')}
+                    className={cn(
+                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      opsTab === 'ASSIGNMENTS' 
+                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
+                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                    )}
+                  >
+                    <Sword size={18} />
+                    Assignments
+                  </button>
+                )}
+                {(userProfile?.role === 'admin' || userProfile?.permissions?.can_view_logs) && (
+                  <button 
+                    onClick={() => setOpsTab('LOGGED')}
+                    className={cn(
+                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      opsTab === 'LOGGED' 
+                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
+                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                    )}
+                  >
+                    <History size={18} />
+                    Logged Matches
+                  </button>
+                )}
+                {userProfile?.role === 'admin' && (
+                  <button 
+                    onClick={() => setOpsTab('ROLES')}
+                    className={cn(
+                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      opsTab === 'ROLES' 
+                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
+                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                    )}
+                  >
+                    <ShieldCheck size={18} />
+                    Custom Roles
+                  </button>
+                )}
+              </div>
+
+              {opsTab === 'ASSIGNMENTS' ? (
+                <div className="space-y-8">
+                  {/* User Management Section */}
+                  {(userProfile?.role === 'admin' || userProfile?.permissions?.can_manage_users) && (
+                    <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                      <div className="p-6 border-b border-border flex justify-between items-center">
+                        <div className="flex items-center gap-3">
+                          <div className="p-2 bg-primary/20 rounded-lg">
+                            <Users className="text-yellow-400" size={20} />
+                          </div>
+                          <h3 className="text-lg font-bold text-white uppercase tracking-tight">User Management</h3>
+                        </div>
+                        <button 
+                          onClick={() => {
+                            setEditingUser(null);
+                            setNewUserForm({ username: '', password: '', role: 'referee' });
+                            setIsUserModalOpen(true);
+                          }}
+                          className="bg-primary hover:bg-primary/80 text-white px-4 py-2 rounded-xl font-bold text-xs transition-all flex items-center gap-2"
+                        >
+                          <Plus size={16} />
+                          NEW USER
+                        </button>
+                      </div>
+                      
+                      <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 bg-background/50">
+                        {allUsers.map(u => (
+                          <div key={u.uid} className="bg-card p-4 rounded-2xl border border-border flex items-center justify-between group">
+                            <div className="flex items-center gap-3">
+                              <div className="w-10 h-10 bg-background rounded-xl flex items-center justify-center border border-border">
+                                <User size={18} className="text-muted-foreground" />
+                              </div>
+                              <div>
+                                <p className="text-sm font-bold text-white">{u.username}</p>
+                                <p className="text-[10px] text-muted-foreground uppercase tracking-widest">{u.role}</p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                              <button 
+                                onClick={() => {
+                                  setEditingUser(u);
+                                  setIsUserModalOpen(true);
+                                }}
+                                className="p-2 text-muted-foreground hover:text-yellow-400 transition-colors"
+                              >
+                                <Edit size={14} />
+                              </button>
+                              <button 
+                                onClick={() => {
+                                  setUserToDelete(u);
+                                  setIsDeleteModalOpen(true);
+                                }}
+                                className="p-2 text-muted-foreground hover:text-red-500 transition-colors"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Match Assignment Grid */}
+                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                    <div className="p-6 border-b border-border flex justify-between items-center">
+                      <div className="flex items-center gap-4">
+                        <h3 className="text-xl font-black text-white flex items-center gap-3 uppercase tracking-tight">
+                          <Sword className="text-yellow-400" size={24} />
+                          Match Assignments
+                        </h3>
+                        <button 
+                          onClick={handleSync}
+                          disabled={isSyncing || !tournamentId}
+                          className="bg-background hover:bg-card text-yellow-400 px-4 py-1.5 rounded-full font-black text-[10px] uppercase tracking-widest transition-all flex items-center gap-2 border border-primary/20"
+                        >
+                          <RefreshCw className={cn(isSyncing && "animate-spin")} size={14} />
+                          {isSyncing ? 'Syncing...' : 'Sync from Challonge'}
+                        </button>
+                        {Object.keys(pendingAssignments).length > 0 && (
+                          <button 
+                            onClick={handleConfirmAssignments}
+                            disabled={isSyncing}
+                            className="bg-primary hover:bg-primary/80 text-white px-4 py-1.5 rounded-full font-black text-[10px] uppercase tracking-widest transition-all flex items-center gap-2 shadow-lg shadow-primary/40"
+                          >
+                            <Send size={14} />
+                            Send {Object.keys(pendingAssignments).length} Assignments
+                          </button>
+                        )}
+                      </div>
+                      <div className="text-[10px] bg-background border border-border px-3 py-1 rounded-full font-bold text-muted-foreground uppercase tracking-widest">
+                        {tournament?.matches.filter(m => m.state === 'open').length || 0} OPEN MATCHES
+                      </div>
+                    </div>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-background text-[10px] uppercase tracking-widest text-muted-foreground font-bold">
+                            <th className="px-8 py-5">Matchup</th>
+                            <th className="px-8 py-5">Status</th>
+                            <th className="px-8 py-5">Assigned To</th>
+                            <th className="px-8 py-5 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {tournament?.matches.filter(m => m.state === 'open').map((m) => {
+                            const assignment = assignments.find(a => a.matchId === m.id.toString());
+                            const assignedUser = allUsers.find(u => u.uid === assignment?.assignedToUid);
+                            const pendingUid = pendingAssignments[m.id.toString()];
+                            const displayUser = pendingUid !== undefined 
+                              ? allUsers.find(u => u.uid === pendingUid) 
+                              : assignedUser;
+                            
+                            const isPending = pendingUid !== undefined;
+
+                            return (
+                              <tr key={m.id} className="hover:bg-card/30 transition-colors">
+                                <td className="px-8 py-6">
+                                  <div className="flex items-center gap-4">
+                                    <div>
+                                      <div className="flex items-center gap-4">
+                                        <span className="text-lg font-black text-white">{getPlayerName(m.player1_id)}</span>
+                                        <span className="text-xs text-muted-foreground/30 font-bold italic">VS</span>
+                                        <span className="text-lg font-black text-white">{getPlayerName(m.player2_id)}</span>
+                                      </div>
+                                      <div className="flex items-center gap-2 mt-1">
+                                        <span className={cn(
+                                          "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
+                                          m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
+                                        )}>
+                                          {getMatchStageName(m)}
+                                        </span>
+                                        <span className="text-[10px] font-mono text-muted-foreground">MATCH #{m.id}</span>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-8 py-6">
+                                  <span className={cn(
+                                    "text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest flex items-center gap-1.5 w-fit",
+                                    isPending ? "bg-primary/10 text-primary ring-1 ring-primary/50" : 
+                                    (assignment?.status === 'grabbed' ? "bg-yellow-400/10 text-yellow-400" : 
+                                     assignment?.status === 'assigned' ? "bg-blue-500/10 text-blue-400" :
+                                     displayUser ? "bg-primary/10 text-primary" : "bg-background text-muted-foreground")
+                                  )}>
+                                    {isPending ? (
+                                      <>
+                                        <div className="w-1 h-1 rounded-full bg-primary animate-pulse" />
+                                        PENDING
+                                      </>
+                                    ) : assignment?.status === 'grabbed' ? (
+                                      <>
+                                        <Hand size={10} />
+                                        GRABBED
+                                      </>
+                                    ) : assignment?.status === 'assigned' ? (
+                                      <>
+                                        <Clock size={10} />
+                                        ASSIGNED
+                                      </>
+                                    ) : (
+                                      displayUser ? 'LOGGED' : 'UNASSIGNED'
+                                    )}
+                                  </span>
+                                </td>
+                                <td className="px-8 py-6">
+                                  <div className="flex items-center gap-2">
+                                    {displayUser ? (
+                                      <div className={cn(
+                                        "flex items-center gap-2 px-3 py-1.5 rounded-lg border",
+                                        isPending 
+                                          ? "bg-primary/20 border-primary/40" 
+                                          : "bg-primary/10 border-primary/20"
+                                      )}>
+                                        <User size={14} className="text-yellow-400" />
+                                        <span className="text-sm font-bold text-yellow-300">{displayUser.username}</span>
+                                      </div>
+                                    ) : (
+                                      <span className="text-sm text-muted-foreground italic">None</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-8 py-6 text-right">
+                                  <div className="flex items-center justify-end gap-2">
+                                    <select 
+                                      onChange={(e) => setPendingAssignments(prev => ({
+                                        ...prev,
+                                        [m.id.toString()]: e.target.value
+                                      }))}
+                                      value={pendingUid !== undefined ? pendingUid : (assignment?.assignedToUid || '')}
+                                      className={cn(
+                                        "bg-background border rounded-xl px-4 py-2 text-xs font-bold focus:outline-none focus:ring-2 focus:ring-primary/50 min-w-[160px]",
+                                        isPending ? "border-primary/50 text-yellow-300" : "border-border text-muted-foreground"
+                                      )}
+                                    >
+                                      <option value="">Unassigned</option>
+                                      {allUsers.map(u => (
+                                        <option key={u.uid} value={u.uid}>{u.username} ({u.role})</option>
+                                      ))}
+                                    </select>
+                                    {isPending && (
+                                      <button 
+                                        onClick={async () => {
+                                          setIsSyncing(true);
+                                          try {
+                                            await assignMatch(m.id, pendingUid, 'assigned');
+                                            setPendingAssignments(prev => {
+                                              const next = { ...prev };
+                                              delete next[m.id.toString()];
+                                              return next;
+                                            });
+                                            toast.success('Match assigned successfully');
+                                          } finally {
+                                            setIsSyncing(false);
+                                          }
+                                        }}
+                                        className="p-2 bg-primary text-white rounded-xl hover:bg-primary/80 transition-all"
+                                      >
+                                        <Check size={16} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                          {(!tournament || tournament.matches.filter(m => m.state === 'open').length === 0) && (
+                            <tr>
+                              <td colSpan={4} className="px-8 py-20 text-center text-muted-foreground italic">
+                                No open matches found. Sync tournament or wait for bracket progression.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              ) : opsTab === 'ROLES' ? (
+                <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                  <div className="p-6 border-b border-border flex justify-between items-center">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-primary/20 rounded-lg">
+                        <ShieldCheck className="text-yellow-400" size={24} />
+                      </div>
+                      <h3 className="text-xl font-black text-white uppercase tracking-tight">Custom Roles</h3>
+                    </div>
+                    <button 
+                      onClick={() => {
+                        setEditingRole(null);
+                        setNewRoleForm({ 
+                          name: '', 
+                          description: '', 
+                          permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: false } 
+                        });
+                        setIsRoleModalOpen(true);
+                      }}
+                      className="bg-primary hover:bg-primary/80 text-white px-6 py-2 rounded-xl font-black text-xs uppercase tracking-widest transition-all flex items-center gap-2 shadow-lg shadow-primary/40"
+                    >
+                      <Plus size={16} />
+                      Create Role
+                    </button>
+                  </div>
+                  
+                  <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {customRoles.map(role => (
+                      <div key={role.id} className="bg-background/50 border border-border rounded-2xl p-6 hover:border-primary/30 transition-all group">
+                        <div className="flex justify-between items-start mb-4">
+                          <h4 className="text-lg font-black text-white uppercase tracking-tight">{role.name}</h4>
+                          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button 
+                              onClick={() => {
+                                setEditingRole(role);
+                                setNewRoleForm({
+                                  name: role.name,
+                                  description: role.description,
+                                  permissions: role.permissions
+                                });
+                                setIsRoleModalOpen(true);
+                              }}
+                              className="p-2 hover:bg-primary/20 text-muted-foreground hover:text-primary rounded-lg transition-colors"
+                            >
+                              <Edit size={14} />
+                            </button>
+                            <button 
+                              onClick={() => handleDeleteRole(role.id)}
+                              className="p-2 hover:bg-red-500/20 text-muted-foreground hover:text-red-500 rounded-lg transition-colors"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </div>
+                        <p className="text-sm text-muted-foreground mb-6 line-clamp-2">{role.description || 'No description provided.'}</p>
+                        
+                        <div className="space-y-2">
+                          <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2">Permissions</p>
+                          <div className="flex flex-wrap gap-2">
+                            {role.permissions.can_manage_users && (
+                              <span className="px-2 py-1 bg-blue-500/10 text-blue-400 text-[9px] font-bold rounded uppercase tracking-wider">Users</span>
+                            )}
+                            {role.permissions.can_assign_matches && (
+                              <span className="px-2 py-1 bg-green-500/10 text-green-400 text-[9px] font-bold rounded uppercase tracking-wider">Matches</span>
+                            )}
+                            {role.permissions.can_view_logs && (
+                              <span className="px-2 py-1 bg-purple-500/10 text-purple-400 text-[9px] font-bold rounded uppercase tracking-wider">Logs</span>
+                            )}
+                            {role.permissions.can_ref_matches && (
+                              <span className="px-2 py-1 bg-orange-500/10 text-orange-400 text-[9px] font-bold rounded uppercase tracking-wider">Ref Matches</span>
+                            )}
+                            {!role.permissions.can_manage_users && !role.permissions.can_assign_matches && !role.permissions.can_view_logs && !role.permissions.can_ref_matches && (
+                              <span className="text-[9px] text-muted-foreground italic">No special permissions</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                    {customRoles.length === 0 && (
+                      <div className="col-span-full py-12 flex flex-col items-center justify-center text-muted-foreground">
+                        <ShieldCheck size={48} className="mb-4 opacity-10" />
+                        <p className="font-bold uppercase tracking-widest text-xs">No custom roles defined</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                  <div className="p-6 border-b border-border flex justify-between items-center">
+                    <h3 className="text-xl font-black text-white flex items-center gap-3 uppercase tracking-tight">
+                      <History className="text-yellow-400" size={24} />
+                      Logged Matches
+                    </h3>
+                    <div className="text-[10px] bg-background border border-border px-3 py-1 rounded-full font-bold text-muted-foreground uppercase tracking-widest">
+                      {tournament?.matches.filter(m => m.state === 'complete').length || 0} COMPLETED MATCHES
+                    </div>
+                  </div>
+                  <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {tournament?.matches.filter(m => m.state === 'complete').sort((a,b) => b.id - a.id).map(m => {
+                      const logs = matchLogs.filter(l => l.matchId === m.id.toString());
+                      const assignment = assignments.find(a => a.matchId === m.id.toString());
+                      const setsToWin = assignment?.setsToWin || 1;
+                      
+                      // Calculate sets won from logs
+                      let s1 = 0;
+                      let s2 = 0;
+                      let p1Points = 0;
+                      let p2Points = 0;
+                      let lastP1 = 0;
+                      let lastP2 = 0;
+                      
+                      const sortedLogs = [...logs].sort((a, b) => {
+                        const t1 = a.timestamp?.seconds || 0;
+                        const t2 = b.timestamp?.seconds || 0;
+                        return t1 - t2;
+                      });
+
+                      for (const log of sortedLogs) {
+                        const pts = log.pointsAwarded;
+                        if (log.pointType === 'Penalty') {
+                          if (log.scoringPlayer === 1) p2Points += pts;
+                          else p1Points += pts;
+                        } else if (log.pointType !== 'Warning') {
+                          if (log.scoringPlayer === 1) p1Points += pts;
+                          else p2Points += pts;
+                        }
+
+                        if (p1Points >= 5) {
+                          s1++;
+                          lastP1 = p1Points;
+                          lastP2 = p2Points;
+                          p1Points = 0;
+                          p2Points = 0;
+                        } else if (p2Points >= 5) {
+                          s2++;
+                          lastP1 = p1Points;
+                          lastP2 = p2Points;
+                          p1Points = 0;
+                          p2Points = 0;
+                        }
+                      }
+
+                      // If match is complete but no sets won (e.g. 1 set match that ended early or points reported)
+                      if (s1 === 0 && s2 === 0 && logs.length > 0) {
+                        lastP1 = logs.reduce((acc, l) => {
+                          if (l.pointType === 'Penalty') return acc + (l.scoringPlayer === 2 ? l.pointsAwarded : 0);
+                          return acc + (l.scoringPlayer === 1 ? l.pointsAwarded : 0);
+                        }, 0);
+                        lastP2 = logs.reduce((acc, l) => {
+                          if (l.pointType === 'Penalty') return acc + (l.scoringPlayer === 1 ? l.pointsAwarded : 0);
+                          return acc + (l.scoringPlayer === 2 ? l.pointsAwarded : 0);
+                        }, 0);
+                      }
+
+                      let displayS1 = s1;
+                      let displayS2 = s2;
+                      if (setsToWin === 1) {
+                        displayS1 = s1 > s2 ? 5 : lastP1;
+                        displayS2 = s2 > s1 ? 5 : lastP2;
+                      }
+
+                      const referee = allUsers.find(u => u.uid === assignment?.assignedToUid);
+                      
+                      return (
+                        <div key={m.id} className="bg-background p-6 rounded-2xl border border-border shadow-xl">
+                          <div className="flex justify-between items-center mb-4">
+                            <span className={cn(
+                              "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
+                              m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
+                            )}>
+                              {getMatchStageName(m)}
+                            </span>
+                            <span className="text-[10px] font-mono text-muted-foreground">MATCH #{m.id}</span>
+                          </div>
+                          <div className="flex items-center justify-between gap-4 mb-4">
+                            <div className="flex-1">
+                              <p className="text-xs font-black text-white uppercase truncate">{getPlayerName(m.player1_id)}</p>
+                              <p className="text-xl font-black text-yellow-400 mt-1">{displayS1}</p>
+                            </div>
+                            <div className="text-[10px] font-black text-muted-foreground/30 italic">VS</div>
+                            <div className="flex-1 text-right">
+                              <p className="text-xs font-black text-white uppercase truncate">{getPlayerName(m.player2_id)}</p>
+                              <p className="text-xl font-black text-yellow-400 mt-1">{displayS2}</p>
+                            </div>
+                          </div>
+                          <div className="pt-4 border-t border-border flex justify-between items-center">
+                            <div className="flex items-center gap-2">
+                              <div className="w-6 h-6 bg-card rounded-full flex items-center justify-center border border-border">
+                                <User size={12} className="text-muted-foreground" />
+                              </div>
+                              <span className="text-[10px] font-bold text-muted-foreground">{referee?.username || 'Unknown Ref'}</span>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <button 
+                                onClick={() => handleReopenMatch(m.id.toString())}
+                                className="text-[10px] font-black text-yellow-400 hover:text-yellow-300 uppercase tracking-widest flex items-center gap-1"
+                              >
+                                <RefreshCw size={10} />
+                                Reopen
+                              </button>
+                              <span className="text-[10px] font-mono text-muted-foreground">
+                                {assignment?.timestamp instanceof Timestamp ? assignment.timestamp.toDate().toLocaleDateString() : ''}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {(!tournament || tournament.matches.filter(m => m.state === 'complete').length === 0) && (
+                      <div className="col-span-full py-12 text-center text-muted-foreground italic">
+                        No completed matches yet.
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* User Management Modal */}
+        <AnimatePresence>
+          {isUserModalOpen && (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+              <motion.div 
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setIsUserModalOpen(false)}
+                className="absolute inset-0 bg-background/80 backdrop-blur-sm"
+              />
+              <motion.div 
+                initial={{ scale: 0.9, opacity: 0, y: 20 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.9, opacity: 0, y: 20 }}
+                className="relative bg-card border border-border rounded-[32px] p-8 w-full max-w-md shadow-2xl"
+              >
+                <h3 className="text-2xl font-black text-white mb-6 uppercase tracking-tight">
+                  {editingUser ? 'Edit User' : 'Create New User'}
+                </h3>
+                <form onSubmit={editingUser ? handleUpdateUser : handleCreateUser} className="space-y-4">
+                  <div>
+                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Username</label>
+                    <input 
+                      type="text" 
+                      value={editingUser ? editingUser.username : newUserForm.username}
+                      onChange={(e) => editingUser 
+                        ? setEditingUser({...editingUser, username: e.target.value})
+                        : setNewUserForm({...newUserForm, username: e.target.value})
+                      }
+                      className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                      placeholder="Username"
+                      required
+                    />
+                  </div>
+                  {!editingUser && (
+                    <div>
+                      <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Password</label>
+                      <input 
+                        type="password" 
+                        value={newUserForm.password}
+                        onChange={(e) => setNewUserForm({...newUserForm, password: e.target.value})}
+                        className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                        placeholder="Password"
+                        required
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Role</label>
+                    <select 
+                      value={editingUser ? editingUser.role : newUserForm.role}
+                      onChange={(e) => editingUser
+                        ? setEditingUser({...editingUser, role: e.target.value})
+                        : setNewUserForm({...newUserForm, role: e.target.value})
+                      }
+                      className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                    >
+                      <option value="referee">Referee</option>
+                      <option value="admin">Admin (OPS)</option>
+                      {customRoles.map(role => (
+                        <option key={role.id} value={role.name}>{role.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="flex gap-3 pt-4">
+                    <button 
+                      type="button"
+                      onClick={() => setIsUserModalOpen(false)}
+                      className="flex-1 bg-background hover:bg-card border border-border text-white px-6 py-3 rounded-xl font-bold transition-all"
+                    >
+                      Cancel
+                    </button>
+                    <button 
+                      type="submit"
+                      disabled={isLoggingIn}
+                      className="flex-1 bg-primary hover:bg-primary/80 text-white px-6 py-3 rounded-xl font-bold transition-all flex items-center justify-center gap-2"
+                    >
+                      {isLoggingIn ? <RefreshCw className="animate-spin" size={18} /> : <Check size={18} />}
+                      {editingUser ? 'Update' : 'Create'}
+                    </button>
+                  </div>
+                </form>
+              </motion.div>
+            </div>
+          )}
+
+          {isRoleModalOpen && (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+              <motion.div 
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                className="absolute inset-0 bg-background/80 backdrop-blur-sm"
+                onClick={() => setIsRoleModalOpen(false)}
+              />
+              <motion.div 
+                initial={{ opacity: 0, scale: 0.95, y: 20 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                className="relative w-full max-w-lg bg-card border border-border rounded-[40px] p-8 shadow-2xl overflow-hidden"
+              >
+                <h3 className="text-2xl font-black text-white mb-6 uppercase tracking-tight">
+                  {editingRole ? 'Edit Custom Role' : 'Create Custom Role'}
+                </h3>
+                <div className="space-y-6">
+                  <div>
+                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Role Name</label>
+                    <input 
+                      type="text" 
+                      value={newRoleForm.name}
+                      onChange={(e) => setNewRoleForm({...newRoleForm, name: e.target.value})}
+                      className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                      placeholder="e.g. Temp Referee"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Description</label>
+                    <textarea 
+                      value={newRoleForm.description}
+                      onChange={(e) => setNewRoleForm({...newRoleForm, description: e.target.value})}
+                      className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50 min-h-[100px]"
+                      placeholder="What can this role do?"
+                    />
+                  </div>
+                  
+                  <div>
+                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-4 block">Permissions</label>
+                    <div className="space-y-3">
+                      <label className="flex items-center justify-between p-3 bg-background rounded-xl border border-border cursor-pointer hover:border-primary/50 transition-colors">
+                        <span className="text-sm font-bold text-white">Manage Users</span>
+                        <input 
+                          type="checkbox"
+                          checked={newRoleForm.permissions.can_manage_users}
+                          onChange={(e) => setNewRoleForm({
+                            ...newRoleForm, 
+                            permissions: { ...newRoleForm.permissions, can_manage_users: e.target.checked }
+                          })}
+                          className="w-5 h-5 rounded border-border text-primary focus:ring-primary/50"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between p-3 bg-background rounded-xl border border-border cursor-pointer hover:border-primary/50 transition-colors">
+                        <span className="text-sm font-bold text-white">Assign Matches</span>
+                        <input 
+                          type="checkbox"
+                          checked={newRoleForm.permissions.can_assign_matches}
+                          onChange={(e) => setNewRoleForm({
+                            ...newRoleForm, 
+                            permissions: { ...newRoleForm.permissions, can_assign_matches: e.target.checked }
+                          })}
+                          className="w-5 h-5 rounded border-border text-primary focus:ring-primary/50"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between p-3 bg-background rounded-xl border border-border cursor-pointer hover:border-primary/50 transition-colors">
+                        <span className="text-sm font-bold text-white">View Logs</span>
+                        <input 
+                          type="checkbox"
+                          checked={newRoleForm.permissions.can_view_logs}
+                          onChange={(e) => setNewRoleForm({
+                            ...newRoleForm, 
+                            permissions: { ...newRoleForm.permissions, can_view_logs: e.target.checked }
+                          })}
+                          className="w-5 h-5 rounded border-border text-primary focus:ring-primary/50"
+                        />
+                      </label>
+                      <label className="flex items-center justify-between p-3 bg-background rounded-xl border border-border cursor-pointer hover:border-primary/50 transition-colors">
+                        <span className="text-sm font-bold text-white">Ref Matches</span>
+                        <input 
+                          type="checkbox"
+                          checked={newRoleForm.permissions.can_ref_matches}
+                          onChange={(e) => setNewRoleForm({
+                            ...newRoleForm, 
+                            permissions: { ...newRoleForm.permissions, can_ref_matches: e.target.checked }
+                          })}
+                          className="w-5 h-5 rounded border-border text-primary focus:ring-primary/50"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="flex gap-3 pt-4">
+                    <button 
+                      onClick={() => setIsRoleModalOpen(false)}
+                      className="flex-1 bg-background hover:bg-card border border-border text-white px-6 py-3 rounded-xl font-bold transition-all"
+                    >
+                      Cancel
+                    </button>
+                    <button 
+                      onClick={handleSaveRole}
+                      className="flex-1 bg-primary hover:bg-primary/80 text-white px-6 py-3 rounded-xl font-bold transition-all flex items-center justify-center gap-2"
+                    >
+                      <Check size={18} />
+                      {editingRole ? 'Update Role' : 'Create Role'}
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+
+          {isDeleteModalOpen && userToDelete && (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+              <motion.div 
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setIsDeleteModalOpen(false)}
+                className="absolute inset-0 bg-background/80 backdrop-blur-sm"
+              />
+              <motion.div 
+                initial={{ scale: 0.9, opacity: 0, y: 20 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.9, opacity: 0, y: 20 }}
+                className="relative bg-card border border-border rounded-[32px] p-8 w-full max-w-md shadow-2xl"
+              >
+                <div className="flex flex-col items-center text-center">
+                  <div className="w-16 h-16 bg-red-500/10 rounded-2xl flex items-center justify-center mb-6">
+                    <Trash2 className="text-red-500" size={32} />
+                  </div>
+                  <h3 className="text-2xl font-black text-white mb-2 uppercase tracking-tight">Delete User?</h3>
+                  <p className="text-muted-foreground mb-8 text-sm">
+                    Are you sure you want to delete <span className="text-white font-bold">{userToDelete.username}</span>? This action cannot be undone.
+                  </p>
+                  
+                  <div className="flex gap-3 w-full">
+                    <button 
+                      onClick={() => setIsDeleteModalOpen(false)}
+                      className="flex-1 bg-background hover:bg-card border border-border text-white px-6 py-3 rounded-xl font-bold transition-all"
+                    >
+                      Cancel
+                    </button>
+                    <button 
+                      onClick={() => handleDeleteUser(userToDelete.uid)}
+                      className="flex-1 bg-red-500 hover:bg-red-600 text-white px-6 py-3 rounded-xl font-bold transition-all flex items-center justify-center gap-2"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+      </main>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
+}
+
+function ScoreButton({ label, pts, onClick, variant = 'blue', className }: { label: string, pts: number, onClick: () => void, variant?: 'blue' | 'red', className?: string }) {
+  return (
+    <button 
+      onClick={onClick}
+      className={cn(
+        "relative py-1 px-1.5 sm:py-1.5 sm:px-2 md:py-6 md:px-8 rounded-lg sm:rounded-xl md:rounded-3xl border-2 font-black transition-all flex flex-col items-center justify-center gap-0 sm:gap-0.5 md:gap-2 group overflow-hidden min-w-[45px] sm:min-w-[50px] md:min-w-[120px]",
+        variant === 'blue' 
+          ? "border-primary/30 text-primary bg-primary/5 hover:bg-primary/20 hover:border-primary/60 shadow-lg shadow-primary/10" 
+          : "border-red-500/30 text-red-500 bg-red-500/5 hover:bg-red-500/20 hover:border-red-500/60 shadow-lg shadow-red-500/10",
+        className
+      )}
+    >
+      <span className="text-[6px] sm:text-[8px] md:text-xs uppercase tracking-widest">{label}</span>
+      <span className="text-xs sm:text-sm md:text-2xl font-black">+{pts}</span>
+      <div className={cn(
+        "absolute bottom-0 left-0 w-full h-0.5 sm:h-0.5 md:h-1 transition-all duration-300 scale-x-0 group-hover:scale-x-100",
+        variant === 'blue' ? "bg-primary shadow-[0_0_10px_rgba(168,85,247,0.8)]" : "bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.8)]"
+      )} />
+    </button>
+  );
+}

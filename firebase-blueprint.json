@@ -1,0 +1,142 @@
+{
+  "entities": {
+    "MatchLog": {
+      "title": "MatchLog",
+      "description": "A log entry for a point scored in a Beyblade match.",
+      "type": "object",
+      "properties": {
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the point was recorded."
+        },
+        "matchId": {
+          "type": "string",
+          "description": "The ID of the match from Challonge."
+        },
+        "tournamentId": {
+          "type": "string",
+          "description": "The ID of the tournament from Challonge."
+        },
+        "player1Name": {
+          "type": "string",
+          "description": "Name of Player 1."
+        },
+        "player2Name": {
+          "type": "string",
+          "description": "Name of Player 2."
+        },
+        "pointType": {
+          "type": "string",
+          "enum": ["Xtreme", "Burst", "Over", "Spin", "Penalty"],
+          "description": "The type of finish."
+        },
+        "scoringPlayer": {
+          "type": "integer",
+          "description": "Which player scored (1 or 2)."
+        },
+        "pointsAwarded": {
+          "type": "integer",
+          "description": "Number of points awarded."
+        },
+        "refereeId": {
+          "type": "string",
+          "description": "The UID of the referee who recorded the point."
+        }
+      },
+      "required": [
+        "timestamp",
+        "matchId",
+        "tournamentId",
+        "player1Name",
+        "player2Name",
+        "pointType",
+        "scoringPlayer",
+        "pointsAwarded",
+        "refereeId"
+      ]
+    },
+    "MatchAssignment": {
+      "title": "MatchAssignment",
+      "description": "Assigns a match to a specific referee.",
+      "type": "object",
+      "properties": {
+        "matchId": { "type": "string" },
+        "tournamentId": { "type": "string" },
+        "assignedToUid": { "type": "string" },
+        "assignedByUid": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["matchId", "tournamentId", "assignedToUid", "assignedByUid", "timestamp"]
+    },
+    "User": {
+      "title": "User",
+      "description": "User profile and role information.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin", "referee"],
+          "description": "The user's role."
+        },
+        "username": {
+          "type": "string",
+          "description": "The user's display username."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "The user's email (derived from username)."
+        }
+      },
+      "required": ["role", "username", "email"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Challonge tournament data.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "integer" },
+        "name": { "type": "string" },
+        "url": { "type": "string" },
+        "participants": { "type": "array", "items": { "type": "object" } },
+        "matches": { "type": "array", "items": { "type": "object" } },
+        "lastSynced": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "url", "participants", "matches"]
+    },
+    "CustomRole": {
+      "title": "CustomRole",
+      "description": "Custom user roles defined by admins.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "permissions": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["name", "description", "permissions"]
+    }
+  },
+  "firestore": {
+    "/match_logs/{logId}": {
+      "schema": "MatchLog",
+      "description": "Collection of match scoring logs."
+    },
+    "/match_assignments/{assignmentId}": {
+      "schema": "MatchAssignment",
+      "description": "Collection of match assignments."
+    },
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Collection of user profiles and roles."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": "Tournament",
+      "description": "Collection of tournament data."
+    },
+    "/custom_roles/{roleId}": {
+      "schema": "CustomRole",
+      "description": "Collection of custom user roles."
+    }
+  }
+}
