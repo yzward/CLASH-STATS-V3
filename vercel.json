@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/challonge/:path*",
+      "destination": "/api/challonge/[...path]"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
