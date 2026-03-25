@@ -93,9 +93,15 @@ enum OperationType {
   WRITE = 'write',
 }
 
-function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
-  console.error(`Firestore Error [${operationType}] on [${path}]:`, error);
-  throw new Error(JSON.stringify({ error, operationType, path }));
+function handleFirestoreError(error: any, operationType: OperationType, path: string | null) {
+  const errorData = {
+    message: error.message || String(error),
+    code: error.code,
+    operationType,
+    path
+  };
+  console.error(`Firestore Error [${operationType}] on [${path}]:`, errorData);
+  throw new Error(JSON.stringify(errorData));
 }
 
 type ViewMode = 'REF' | 'OPS';
@@ -218,6 +224,9 @@ function AppContent() {
   useEffect(() => {
     if (userProfile) {
       const canRef = userProfile.role === 'admin' || userProfile.role === 'referee' || userProfile.permissions?.can_ref_matches;
+      const canManageUsers = userProfile.role === 'admin' || userProfile.permissions?.can_manage_users;
+      const canAssign = userProfile.role === 'admin' || userProfile.permissions?.can_assign_matches;
+      const canViewLogs = userProfile.role === 'admin' || userProfile.permissions?.can_view_logs;
       const canOps = userProfile.role === 'admin' || userProfile.permissions?.can_assign_matches || userProfile.permissions?.can_manage_users || userProfile.permissions?.can_view_logs;
       
       if (canRef) setViewMode('REF');
@@ -292,7 +301,7 @@ function AppContent() {
         // Notification Logic
         if (userProfile) {
           // 1. Referee Notifications: New Assignments
-          if (userProfile.role === 'referee') {
+          if (userProfile.role === 'referee' || userProfile.permissions?.can_ref_matches) {
             const myNewAssignments = newAssignments.filter(a => 
               a.assignedToUid === user.uid && 
               !prevAssignmentsRef.current.some(pa => pa.id === a.id)
@@ -492,7 +501,12 @@ function AppContent() {
           }
         }
       } else {
-        setAuthError("Invalid username or password");
+        // Provide a more descriptive error for invalid-credential
+        if (error.code === 'auth/invalid-credential') {
+          setAuthError("Invalid username or password. If you are an admin, try Google Sign-In.");
+        } else {
+          setAuthError(error.message || "Invalid username or password");
+        }
       }
     } finally {
       setIsLoggingIn(false);
@@ -587,11 +601,15 @@ function AppContent() {
       
       setSyncProgress('Saving to database...');
       // Also save to Firestore so referees can see it
-      await setDoc(doc(db, 'tournaments', data.id.toString()), {
-        ...data,
-        lastSynced: serverTimestamp(),
-        status: 'active'
-      }, { merge: true });
+      try {
+        await setDoc(doc(db, 'tournaments', data.id.toString()), {
+          ...data,
+          lastSynced: serverTimestamp(),
+          status: 'active'
+        }, { merge: true });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `tournaments/${data.id}`);
+      }
       
       setSyncProgress('Sync complete!');
     } catch (error: any) {
@@ -675,14 +693,28 @@ function AppContent() {
     }
   };
 
+  // Auto-exit Scorer if assignment is removed
+  useEffect(() => {
+    if (currentMatch && user && assignments.length > 0) {
+      const isAssigned = assignments.some(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+      if (!isAssigned) {
+        setCurrentMatch(null);
+        toast.error("Match Assignment Removed", {
+          description: "This match is no longer assigned to you."
+        });
+      }
+    }
+  }, [assignments, currentMatch, user]);
+
   const handleManualSyncRef = async () => {
     setIsSyncingRef(true);
     try {
       // Fetch Tournament
       const tournamentSnapshot = await getDocs(collection(db, 'tournaments'));
       if (!tournamentSnapshot.empty) {
-        const t = tournamentSnapshot.docs[0].data() as Tournament;
-        setTournament(t);
+        const ts = tournamentSnapshot.docs.map(doc => doc.data() as Tournament);
+        const active = ts.find(t => t.status === 'active');
+        setTournament(active || ts[0]);
       }
       
       // Fetch Assignments
@@ -693,8 +725,11 @@ function AppContent() {
       const logsSnapshot = await getDocs(query(collection(db, 'match_logs'), orderBy('timestamp', 'desc'), limit(100)));
       setMatchLogs(logsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as MatchLog[]);
       
+      toast.success("Data Refreshed", {
+        description: "Latest tournament data and assignments loaded."
+      });
     } catch (error) {
-      console.error('Manual sync failed:', error);
+      handleFirestoreError(error, OperationType.LIST, 'sync_ref');
     } finally {
       setIsSyncingRef(false);
     }
@@ -739,8 +774,26 @@ function AppContent() {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    
+    // Basic validation
+    if (newUserForm.username.trim().length < 3) {
+      setAuthError("Username must be at least 3 characters long");
+      toast.error("Invalid username");
+      return;
+    }
+    if (newUserForm.password.length < 6) {
+      setAuthError("Password must be at least 6 characters long");
+      toast.error("Password too short");
+      return;
+    }
+
     setIsLoggingIn(true);
-    const email = `${newUserForm.username.toLowerCase()}@clash.local`;
+    setAuthError(null);
+
+    // Sanitize username for email (remove spaces, special chars)
+    const sanitizedUsername = newUserForm.username.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+    const email = `${sanitizedUsername}@clash.local`;
+
     try {
       // Create a temporary Firebase app to create the user without logging out the admin
       const tempApp = getApps().find(app => app.name === 'temp') || initializeApp(firebaseConfig, 'temp');
@@ -749,12 +802,19 @@ function AppContent() {
       const cred = await createUserWithEmailAndPassword(tempAuth, email, newUserForm.password);
       const profile: UserProfile = {
         uid: cred.user.uid,
-        username: newUserForm.username,
+        username: newUserForm.username.trim(),
         role: newUserForm.role,
         email: email,
         permissions: newUserForm.permissions
       };
-      await setDoc(doc(db, 'users', cred.user.uid), profile);
+      
+      try {
+        await setDoc(doc(db, 'users', cred.user.uid), profile);
+      } catch (error: any) {
+        // If profile creation fails, we should still clean up the auth user if possible
+        // but for now we just report it
+        handleFirestoreError(error, OperationType.WRITE, `users/${cred.user.uid}`);
+      }
       
       // Sign out of the temporary app
       await signOut(tempAuth);
@@ -768,7 +828,26 @@ function AppContent() {
       });
       toast.success('User created successfully');
     } catch (error: any) {
-      setAuthError("Failed to create user: " + error.message);
+      console.error("User creation failed:", error);
+      let message = error.message;
+      
+      // Try to parse JSON error from handleFirestoreError
+      try {
+        const parsed = JSON.parse(error.message);
+        if (parsed.error) message = parsed.error.message || parsed.error;
+      } catch (e) {
+        // Not JSON, use as is
+      }
+
+      if (error.code === 'auth/email-already-in-use') {
+        setAuthError("A user with this username already exists.");
+      } else if (error.code === 'auth/weak-password') {
+        setAuthError("The password is too weak.");
+      } else if (error.code === 'auth/invalid-email') {
+        setAuthError("The generated email is invalid. Try a different username.");
+      } else {
+        setAuthError("Failed to create user: " + message);
+      }
       toast.error("Failed to create user");
     } finally {
       setIsLoggingIn(false);
@@ -788,7 +867,7 @@ function AppContent() {
       setIsUserModalOpen(false);
       setEditingUser(null);
     } catch (error: any) {
-      setAuthError("Failed to update user: " + error.message);
+      handleFirestoreError(error, OperationType.UPDATE, `users/${editingUser.uid}`);
     } finally {
       setIsLoggingIn(false);
     }
@@ -801,8 +880,7 @@ function AppContent() {
       setUserToDelete(null);
       toast.success('User deleted successfully');
     } catch (error: any) {
-      console.error("Failed to delete user:", error);
-      toast.error('Failed to delete user');
+      handleFirestoreError(error, OperationType.DELETE, `users/${uid}`);
     }
   };
   const handleReopenMatch = async (matchId: string) => {
@@ -812,9 +890,13 @@ function AppContent() {
     if (assignment?.id) {
       try {
         await reopenMatch(tournament.id, matchId);
-        await updateDoc(doc(db, 'match_assignments', assignment.id), {
-          status: 'logged'
-        });
+        try {
+          await updateDoc(doc(db, 'match_assignments', assignment.id), {
+            status: 'logged'
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `match_assignments/${assignment.id}`);
+        }
         if (assignment.setsToWin) {
           setCurrentSet(assignment.setsToWin);
         }
@@ -837,12 +919,16 @@ function AppContent() {
     if (!user) return;
     const assignment = assignments.find(a => a.matchId === match.id.toString() && a.assignedToUid === user.uid);
     if (assignment?.id) {
-      await updateDoc(doc(db, 'match_assignments', assignment.id), {
-        status: 'logged',
-        startTime: serverTimestamp(),
-        setsToWin: currentSet,
-        pointCap: pointCap
-      });
+      try {
+        await updateDoc(doc(db, 'match_assignments', assignment.id), {
+          status: 'logged',
+          startTime: serverTimestamp(),
+          setsToWin: currentSet,
+          pointCap: pointCap
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `match_assignments/${assignment.id}`);
+      }
     }
     setCurrentMatch(match);
     if (assignment?.setsToWin) {
@@ -908,9 +994,13 @@ function AppContent() {
       // Update assignment status
       const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
       if (assignment?.id) {
-        await updateDoc(doc(db, 'match_assignments', assignment.id), {
-          status: 'submitted'
-        });
+        try {
+          await updateDoc(doc(db, 'match_assignments', assignment.id), {
+            status: 'submitted'
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `match_assignments/${assignment.id}`);
+        }
       }
 
       setCurrentMatch(null);
@@ -919,6 +1009,7 @@ function AppContent() {
       handleSync();
     } catch (error) {
       console.error('Failed to update Challonge:', error);
+      toast.error('Failed to update Challonge', { description: 'Please check your connection.' });
       setCurrentMatch(null);
       setRefTab('DASHBOARD');
     } finally {
@@ -1045,7 +1136,7 @@ function AppContent() {
           updatedHistory[historyIndex] = { ...current, logId: undefined };
           setScoreHistory(updatedHistory);
         } catch (e) {
-          console.error("Failed to delete log on undo:", e);
+          handleFirestoreError(e, OperationType.DELETE, `match_logs/${current.logId}`);
         }
       }
 
@@ -1074,7 +1165,7 @@ function AppContent() {
           updatedHistory[nextIndex] = { ...next, logId: docRef.id };
           setScoreHistory(updatedHistory);
         } catch (e) {
-          console.error("Failed to re-add log on redo:", e);
+          handleFirestoreError(e, OperationType.CREATE, 'match_logs');
         }
       }
 
@@ -1342,6 +1433,25 @@ function AppContent() {
             >
               {isLoggingIn ? <RefreshCw className="animate-spin" size={20} /> : <LogIn size={20} />}
               Sign In
+            </button>
+            
+            <div className="relative my-8">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-border"></div>
+              </div>
+              <div className="relative flex justify-center text-xs uppercase">
+                <span className="bg-card px-2 text-muted-foreground">Or continue with</span>
+              </div>
+            </div>
+
+            <button 
+              type="button"
+              onClick={handleGoogleLogin}
+              disabled={isLoggingIn}
+              className="bg-background border border-border hover:bg-card disabled:opacity-50 text-white px-8 py-4 rounded-xl font-bold transition-all w-full flex items-center justify-center gap-3"
+            >
+              <ShieldCheck size={20} className="text-primary" />
+              Sign in with Google
             </button>
           </form>
         </div>
@@ -2204,7 +2314,7 @@ function AppContent() {
                     <h3 className="text-lg font-bold text-white">Active Referees</h3>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {allUsers.filter(u => u.role === 'referee' || customRoles.some(r => r.name === u.role)).map(u => (
+                    {allUsers.filter(u => u.role === 'referee' || u.permissions?.can_ref_matches).map(u => (
                       <div key={u.uid} className="bg-background border border-border px-3 py-1.5 rounded-lg text-xs font-bold text-muted-foreground flex items-center gap-2">
                         {u.username}
                         {(userProfile?.role === 'admin' || userProfile?.permissions?.can_manage_users) && (
@@ -2792,6 +2902,12 @@ function AppContent() {
                   {editingUser ? 'Edit User' : 'Create New User'}
                 </h3>
                 <form onSubmit={editingUser ? handleUpdateUser : handleCreateUser} className="space-y-4">
+                  {authError && (
+                    <div className="bg-destructive/10 border border-destructive/20 rounded-xl p-4 flex items-start gap-3">
+                      <AlertCircle className="text-destructive shrink-0" size={18} />
+                      <p className="text-xs text-destructive font-medium leading-relaxed">{authError}</p>
+                    </div>
+                  )}
                   <div>
                     <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Username</label>
                     <input 

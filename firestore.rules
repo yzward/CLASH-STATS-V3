@@ -59,7 +59,8 @@ service cloud.firestore {
       return isAuthenticated() && (
         isAdmin() ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
-         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'referee')
+         (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'referee' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get(['permissions', 'can_ref_matches'], false) == true))
       );
     }
 
@@ -88,7 +89,7 @@ service cloud.firestore {
       // Allow referees to create and update their own assignments
       allow create: if isAuthenticated() && (isAdmin() || (isReferee() && request.resource.data.assignedToUid == request.auth.uid));
       allow update: if isAuthenticated() && (isAdmin() || (isReferee() && resource.data.assignedToUid == request.auth.uid && request.resource.data.assignedToUid == request.auth.uid));
-      allow delete: if isAdmin();
+      allow delete: if isAdmin() || (isReferee() && resource.data.assignedToUid == request.auth.uid);
     }
 
     match /tournaments/{tournamentId} {
@@ -101,14 +102,13 @@ service cloud.firestore {
       // All authenticated users can read user profiles (to see referee list)
       allow read: if isAuthenticated();
       
-      // Allow user to create their own profile. 
-      // 'Drawzy' can be admin, others must be 'referee' unless created by an admin.
-      allow create: if isOwner(userId) && 
+      // Allow user to create their own profile OR admin to create any profile
+      allow create: if (isOwner(userId) && 
                     (
                       (request.resource.data.username == 'Drawzy' && request.resource.data.role == 'admin') ||
                       (request.resource.data.role == 'referee')
                     ) &&
-                    request.resource.data.uid == request.auth.uid;
+                    request.resource.data.uid == request.auth.uid) || isAdmin();
       
       // Only admins can update roles or other users' profiles
       // Users can update their own non-role info
