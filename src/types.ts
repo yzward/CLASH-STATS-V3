@@ -57,6 +57,8 @@ export interface UserProfile {
   username: string;
   role: string; // 'admin', 'referee', or custom roles
   email: string;
+  discordId?: string;
+  avatar?: string;
   permissions?: {
     can_manage_users: boolean;
     can_assign_matches: boolean;

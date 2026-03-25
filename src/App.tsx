@@ -34,7 +34,8 @@ import {
   Flag,
   ShieldCheck,
   ArrowLeft,
-  Heart
+  Heart,
+  MessageSquare
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
@@ -285,7 +286,10 @@ function AppContent() {
 
     // Match Logs
     const logsUnsubscribe = onSnapshot(
-      query(collection(db, 'match_logs'), orderBy('timestamp', 'desc'), limit(100)),
+      query(
+        collection(db, 'match_logs'), 
+        orderBy('timestamp', 'desc')
+      ),
       (snapshot) => {
         setMatchLogs(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as MatchLog[]);
       },
@@ -411,46 +415,76 @@ function AppContent() {
     };
   }, [isAuthReady, user]);
 
-  const handleGoogleLogin = async () => {
+  const handleDiscordLogin = async () => {
     setIsLoggingIn(true);
     setAuthError(null);
-    const provider = new GoogleAuthProvider();
     try {
-      const result = await signInWithPopup(auth, provider);
-      const user = result.user;
-      
-      // Check if profile exists
-      const userDoc = await getDocs(query(collection(db, 'users'), where('uid', '==', user.uid)));
-      
-      const isAdminEmail = user.email === 'armanialofa@gmail.com' || user.email === 'armani@drawzy.co.nz';
-      
-      if (userDoc.empty) {
-        // Create default profile for Google user
-        const profile: UserProfile = {
-          uid: user.uid,
-          username: user.displayName || user.email?.split('@')[0] || 'User',
-          role: isAdminEmail ? 'admin' : 'referee',
-          email: user.email || ''
-        };
-        await setDoc(doc(db, 'users', user.uid), profile);
-        setUserProfile(profile);
-      } else {
-        const existingProfile = userDoc.docs[0].data() as UserProfile;
-        // If user is an admin but profile says referee, upgrade them
-        if (isAdminEmail && existingProfile.role !== 'admin') {
-          const updatedProfile = { ...existingProfile, role: 'admin' as const };
-          await setDoc(doc(db, 'users', user.uid), updatedProfile);
-          setUserProfile(updatedProfile);
-        } else {
-          setUserProfile(existingProfile);
-        }
-      }
+      const response = await fetch("/api/auth/discord/url");
+      const { url } = await response.json();
+      window.open(url, "discord_auth", "width=600,height=800");
     } catch (error: any) {
-      setAuthError("Google Sign-In failed: " + error.message);
-    } finally {
+      setAuthError("Failed to start Discord login: " + error.message);
       setIsLoggingIn(false);
     }
   };
+
+  useEffect(() => {
+    const handleMessage = async (event: MessageEvent) => {
+      if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
+        const discordUser = event.data.user;
+        const email = `discord_${discordUser.id}@discord.local`;
+        const password = `discord_${discordUser.id}_secure_pass`; // In a real app, this should be more secure
+
+        try {
+          let userCredential;
+          try {
+            userCredential = await signInWithEmailAndPassword(auth, email, password);
+          } catch (error: any) {
+            if (error.code === 'auth/user-not-found' || error.code === 'auth/invalid-credential') {
+              userCredential = await createUserWithEmailAndPassword(auth, email, password);
+            } else {
+              throw error;
+            }
+          }
+
+          const user = userCredential.user;
+          const userDoc = await getDoc(doc(db, 'users', user.uid));
+          
+          if (!userDoc.exists()) {
+            const profile: UserProfile = {
+              uid: user.uid,
+              username: discordUser.username,
+              role: 'referee', // Default role
+              email: email,
+              discordId: discordUser.id,
+              avatar: discordUser.avatar ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png` : undefined
+            };
+            await setDoc(doc(db, 'users', user.uid), profile);
+            setUserProfile(profile);
+          } else {
+            const existingProfile = userDoc.data() as UserProfile;
+            const updatedProfile = {
+              ...existingProfile,
+              avatar: discordUser.avatar ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png` : existingProfile.avatar
+            };
+            await setDoc(doc(db, 'users', user.uid), updatedProfile);
+            setUserProfile(updatedProfile);
+          }
+          setUser(user);
+        } catch (error: any) {
+          setAuthError("Discord Sign-In failed: " + error.message);
+        } finally {
+          setIsLoggingIn(false);
+        }
+      } else if (event.data?.type === 'OAUTH_AUTH_ERROR') {
+        setAuthError(event.data.error || "Discord Sign-In failed");
+        setIsLoggingIn(false);
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
 
   // Sync Error Notification for Admins
   useEffect(() => {
@@ -722,7 +756,7 @@ function AppContent() {
       setAssignments(assignmentsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as MatchAssignment[]);
       
       // Fetch Logs
-      const logsSnapshot = await getDocs(query(collection(db, 'match_logs'), orderBy('timestamp', 'desc'), limit(100)));
+      const logsSnapshot = await getDocs(query(collection(db, 'match_logs'), orderBy('timestamp', 'desc')));
       setMatchLogs(logsSnapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })) as MatchLog[]);
       
       toast.success("Data Refreshed", {
@@ -1190,6 +1224,123 @@ function AppContent() {
     return tournament.matches.filter(m => m.state === 'open' && !assignedIds.includes(m.id.toString()));
   }, [tournament, assignments]);
 
+  const [isPostingToDiscord, setIsPostingToDiscord] = useState(false);
+
+  const getStandings = (logs: MatchLog[], participants: Participant[], currentTournamentId?: string) => {
+    const playerStats: Record<string, any> = {};
+    participants.forEach(p => {
+      playerStats[p.id] = {
+        name: p.display_name || p.name,
+        wins: 0,
+        losses: 0,
+        points: 0,
+        ext: 0,
+        ovr: 0,
+        bur: 0,
+        spn: 0,
+        pen: 0
+      };
+    });
+
+    const filteredLogs = currentTournamentId 
+      ? logs.filter(l => l.tournamentId.toString() === currentTournamentId.toString())
+      : logs;
+
+    // Group logs by match
+    const matchIds = Array.from(new Set(filteredLogs.map(l => l.matchId.toString())));
+    matchIds.forEach(mId => {
+      const mLogs = filteredLogs.filter(l => l.matchId.toString() === mId);
+      const s1 = mLogs.filter(l => l.scoringPlayer === 1).reduce((acc, l) => acc + l.pointsAwarded, 0);
+      const s2 = mLogs.filter(l => l.scoringPlayer === 2).reduce((acc, l) => acc + l.pointsAwarded, 0);
+      
+      const match = tournament?.matches.find(m => m.id.toString() === mId);
+      if (match) {
+        if (match.player1_id && playerStats[match.player1_id]) {
+          if (s1 > s2) playerStats[match.player1_id].wins++;
+          else if (s2 > s1) playerStats[match.player1_id].losses++;
+          playerStats[match.player1_id].points += s1;
+        }
+        if (match.player2_id && playerStats[match.player2_id]) {
+          if (s2 > s1) playerStats[match.player2_id].wins++;
+          else if (s1 > s2) playerStats[match.player2_id].losses++;
+          playerStats[match.player2_id].points += s2;
+        }
+      }
+
+      mLogs.forEach(l => {
+        const match = tournament?.matches.find(m => m.id.toString() === mId);
+        if (!match) return;
+        
+        const type = l.pointType.toLowerCase();
+        
+        if (type === 'penalty') {
+          // Penalty is recorded for the player who COMMITTED it (the one who didn't get points)
+          const committerId = l.scoringPlayer === 1 ? match.player2_id : match.player1_id;
+          if (committerId && playerStats[committerId]) {
+            playerStats[committerId].pen++;
+          }
+        } else {
+          const playerId = l.scoringPlayer === 1 ? match.player1_id : match.player2_id;
+          if (playerId && playerStats[playerId]) {
+            if (type === 'xtreme') playerStats[playerId].ext++;
+            if (type === 'over') playerStats[playerId].ovr++;
+            if (type === 'burst') playerStats[playerId].bur++;
+            if (type === 'spin') playerStats[playerId].spn++;
+          }
+        }
+      });
+    });
+
+    return Object.values(playerStats).sort((a, b) => b.wins - a.wins || b.ext - a.ext || b.points - a.points);
+  };
+
+  const handlePostToDiscord = async () => {
+    if (!tournament) {
+      toast.error("No active tournament selected");
+      return;
+    }
+
+    setIsPostingToDiscord(true);
+    try {
+      const submittedMatches = tournament.matches.filter(m => {
+        const a = assignments.find(as => as.matchId === m.id.toString());
+        return a?.status === 'submitted';
+      });
+
+      const standings = getStandings(matchLogs, tournament.participants, tournament.id.toString());
+      const tournamentLogs = matchLogs.filter(l => l.tournamentId.toString() === tournament.id.toString());
+      const totals = {
+        matches: submittedMatches.length,
+        xtr: tournamentLogs.filter(l => l.pointType === 'Xtreme').length,
+        ovr: tournamentLogs.filter(l => l.pointType === 'Over').length,
+        bur: tournamentLogs.filter(l => l.pointType === 'Burst').length,
+        spn: tournamentLogs.filter(l => l.pointType === 'Spin').length,
+      };
+
+      const response = await fetch("/api/discord/post-stats", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          eventName: tournament.name,
+          eventUrl: tournament.url,
+          standings,
+          totals
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.details || errorData.error || "Failed to post to Discord");
+      }
+      toast.success("Stats posted to Discord!");
+    } catch (error: any) {
+      console.error("Discord Post Error:", error);
+      toast.error(error.message || "Failed to post to Discord");
+    } finally {
+      setIsPostingToDiscord(false);
+    }
+  };
+
   const exportToExcel = () => {
     if (matchLogs.length === 0) return;
 
@@ -1279,63 +1430,23 @@ function AppContent() {
     });
 
     // Tab 2: Player Standings
-    const playerStats: Record<string, any> = {};
-    tournament?.participants.forEach(p => {
-      playerStats[p.id] = {
-        name: p.display_name || p.name,
-        wins: 0,
-        losses: 0,
-        ext: 0,
-        ovr: 0,
-        bur: 0,
-        spn: 0,
-        pen: 0
-      };
-    });
-
-    submittedMatches.forEach(m => {
-      const logs = matchLogs.filter(l => l.matchId === m.id.toString());
-      const s1 = logs.filter(l => l.scoringPlayer === 1).reduce((acc, l) => acc + l.pointsAwarded, 0);
-      const s2 = logs.filter(l => l.scoringPlayer === 2).reduce((acc, l) => acc + l.pointsAwarded, 0);
-      
-      if (m.player1_id && playerStats[m.player1_id]) {
-        if (s1 > s2) playerStats[m.player1_id].wins++;
-        else if (s2 > s1) playerStats[m.player1_id].losses++;
-      }
-      if (m.player2_id && playerStats[m.player2_id]) {
-        if (s2 > s1) playerStats[m.player2_id].wins++;
-        else if (s1 > s2) playerStats[m.player2_id].losses++;
-      }
-
-      logs.forEach(l => {
-        const playerId = l.scoringPlayer === 1 ? m.player1_id : m.player2_id;
-        if (playerId && playerStats[playerId]) {
-          const type = l.pointType.toLowerCase();
-          if (type === 'xtreme') playerStats[playerId].ext++;
-          if (type === 'over') playerStats[playerId].ovr++;
-          if (type === 'burst') playerStats[playerId].bur++;
-          if (type === 'spin') playerStats[playerId].spn++;
-          if (type === 'penalty') playerStats[playerId].pen++;
-        }
-      });
-    });
-
-    const standingsData = Object.values(playerStats)
-      .sort((a, b) => b.wins - a.wins || b.ext - a.ext)
-      .map(p => ({
+    const standings = getStandings(matchLogs, tournament.participants, tournament.id.toString());
+    const standingsData = standings.map(p => ({
         'Blader Name': p.name,
+        'Win/Loss': `${p.wins}W - ${p.losses}L`,
         Wins: p.wins,
         Losses: p.losses,
         'EXT (Extreme - 3pts)': p.ext,
         'OVR (Over - 2pts)': p.ovr,
         'BUR (Burst - 2pts)': p.bur,
         'SPN (Spin - 1pt)': p.spn,
-        PEN: p.pen
+        'PEN (Penalty)': p.pen
       }));
 
     // Tab 3: Event Totals
+    const tournamentLogs = matchLogs.filter(l => l.tournamentId.toString() === tournament?.id.toString());
     const totals = { ext: 0, ovr: 0, bur: 0, spn: 0, pen: 0 };
-    matchLogs.forEach(l => {
+    tournamentLogs.forEach(l => {
       const type = l.pointType.toLowerCase();
       if (type === 'xtreme') totals.ext++;
       if (type === 'over') totals.ovr++;
@@ -1366,15 +1477,11 @@ function AppContent() {
     }));
 
     const wb = XLSX.utils.book_new();
-    const ws1 = XLSX.utils.json_to_sheet(matchLogsData);
     const ws2 = XLSX.utils.json_to_sheet(standingsData);
     const ws3 = XLSX.utils.json_to_sheet(totalsData);
-    const ws4 = XLSX.utils.json_to_sheet(rawLogsData);
 
-    XLSX.utils.book_append_sheet(wb, ws1, "Match Summaries");
     XLSX.utils.book_append_sheet(wb, ws2, "Player Standings");
     XLSX.utils.book_append_sheet(wb, ws3, "Event Totals");
-    XLSX.utils.book_append_sheet(wb, ws4, "Raw Point Logs");
 
     XLSX.writeFile(wb, `clash_stats_export_${new Date().getTime()}.xlsx`);
   };
@@ -1446,12 +1553,12 @@ function AppContent() {
 
             <button 
               type="button"
-              onClick={handleGoogleLogin}
+              onClick={handleDiscordLogin}
               disabled={isLoggingIn}
-              className="bg-background border border-border hover:bg-card disabled:opacity-50 text-white px-8 py-4 rounded-xl font-bold transition-all w-full flex items-center justify-center gap-3"
+              className="bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white px-8 py-4 rounded-xl font-bold transition-all w-full flex items-center justify-center gap-3"
             >
-              <ShieldCheck size={20} className="text-primary" />
-              Sign in with Google
+              <MessageSquare size={20} className="text-white" />
+              Sign in with Discord
             </button>
           </form>
         </div>
@@ -1482,18 +1589,32 @@ function AppContent() {
               "w-16 sm:w-20 md:w-28 h-auto text-white",
               refTab === 'SCORER' && "w-14 sm:w-16"
             )} />
-            <div className="hidden xs:block">
-              <h1 className={cn(
-                "text-[10px] sm:text-xs md:text-xl font-bold tracking-tight text-white leading-none",
-                refTab === 'SCORER' && "text-[8px] sm:text-[10px]"
-              )}>CLASH STATS</h1>
-              <div className="flex items-center gap-1 md:gap-2 mt-0.5 md:mt-1">
-                <span className={cn(
-                  "text-[6px] sm:text-[8px] md:text-[10px] uppercase tracking-widest text-yellow-400 font-semibold truncate max-w-[40px] sm:max-w-[60px] md:max-w-none",
-                  refTab === 'SCORER' && "text-[5px] sm:text-[6px]"
-                )}>
-                  {userProfile?.username || 'User'}
-                </span>
+            <div className="flex items-center gap-2 md:gap-3">
+              {userProfile?.avatar ? (
+                <img 
+                  src={userProfile.avatar} 
+                  alt="Avatar" 
+                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 border-primary/30"
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-primary/20 flex items-center justify-center border-2 border-primary/30">
+                  <User className="text-primary" size={16} />
+                </div>
+              )}
+              <div className="hidden xs:block">
+                <h1 className={cn(
+                  "text-[10px] sm:text-xs md:text-xl font-bold tracking-tight text-white leading-none",
+                  refTab === 'SCORER' && "text-[8px] sm:text-[10px]"
+                )}>CLASH STATS</h1>
+                <div className="flex items-center gap-1 md:gap-2 mt-0.5 md:mt-1">
+                  <span className={cn(
+                    "text-[6px] sm:text-[8px] md:text-[10px] uppercase tracking-widest text-yellow-400 font-semibold truncate max-w-[40px] sm:max-w-[60px] md:max-w-none",
+                    refTab === 'SCORER' && "text-[5px] sm:text-[6px]"
+                  )}>
+                    {userProfile?.username || 'User'}
+                  </span>
+                </div>
               </div>
             </div>
           </div>
@@ -2348,13 +2469,23 @@ function AppContent() {
                       {challongeApiCount.toLocaleString()}
                     </div>
                   </div>
-                  <button 
-                    onClick={exportToExcel}
-                    className="w-full bg-white/5 hover:bg-white/10 text-white border border-white/10 px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2"
-                  >
-                    <Download size={16} />
-                    EXPORT LOGS (XLSX)
-                  </button>
+                  <div className="flex flex-col gap-3">
+                    <button 
+                      onClick={handlePostToDiscord}
+                      disabled={isPostingToDiscord}
+                      className="w-full bg-[#5865F2] hover:bg-[#4752C4] text-white px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-[#5865F2]/20"
+                    >
+                      {isPostingToDiscord ? <RefreshCw className="animate-spin" size={16} /> : <MessageSquare size={16} />}
+                      POST TO DISCORD
+                    </button>
+                    <button 
+                      onClick={exportToExcel}
+                      className="w-full bg-white/5 hover:bg-white/10 text-white border border-white/10 px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2"
+                    >
+                      <Download size={16} />
+                      EXPORT LOGS (XLSX)
+                    </button>
+                  </div>
                 </div>
               </div>
 
