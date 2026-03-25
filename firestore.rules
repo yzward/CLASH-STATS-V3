@@ -19,11 +19,17 @@ service cloud.firestore {
     //   - refereeId: string (required) - UID of the referee
     //   - timestamp: timestamp (required) - When the log was created
     //
-    // Collection: users
-    // Document ID: userId
+    // Collection: custom_roles
+    // Document ID: roleId
     // Fields:
-    //   - role: string (required, enum: admin, referee) - User role
-    //   - uid: string (required) - User UID
+    //   - name: string (required) - Role name
+    //   - description: string (required) - Role description
+    //   - permissions: list (required) - List of permissions
+    //
+    // Collection: stats
+    // Document ID: statId (e.g., 'challonge')
+    // Fields:
+    //   - challongeApiCount: number (required) - Total API requests
     //
     // ===============================================================
 
@@ -77,7 +83,12 @@ service cloud.firestore {
     match /match_assignments/{assignmentId} {
       // Allow all authenticated users to read assignments so they can see who is assigned to what
       allow read: if isAuthenticated();
-      allow write: if isAdmin();
+      
+      // Allow admins to do anything
+      // Allow referees to create and update their own assignments
+      allow create: if isAuthenticated() && (isAdmin() || (isReferee() && request.resource.data.assignedToUid == request.auth.uid));
+      allow update: if isAuthenticated() && (isAdmin() || (isReferee() && resource.data.assignedToUid == request.auth.uid && request.resource.data.assignedToUid == request.auth.uid));
+      allow delete: if isAdmin();
     }
 
     match /tournaments/{tournamentId} {
@@ -110,6 +121,16 @@ service cloud.firestore {
     match /custom_roles/{roleId} {
       allow get, list: if isAuthenticated();
       allow write: if isAdmin();
+    }
+    
+    match /stats/{statId} {
+      allow read: if isAuthenticated();
+      // Allow any authenticated user to increment the counter
+      allow update: if isAuthenticated() && 
+                    request.resource.data.keys().hasAll(['challongeApiCount']) &&
+                    request.resource.data.challongeApiCount == resource.data.challongeApiCount + 1;
+      // Only admins can initialize or reset stats
+      allow create, delete: if isAdmin();
     }
 
     // Default deny

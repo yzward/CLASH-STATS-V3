@@ -58,7 +58,13 @@ import {
   onSnapshot,
   addDoc,
   deleteDoc,
-  updateDoc
+  updateDoc,
+  increment,
+  firebaseConfig,
+  initializeApp,
+  getAuth,
+  getApp,
+  getApps
 } from './firebase';
 import { 
   serverTimestamp, 
@@ -95,8 +101,19 @@ function handleFirestoreError(error: unknown, operationType: OperationType, path
 type ViewMode = 'REF' | 'OPS';
 
 function AppContent() {
+  const getRolePermissions = (roleName: string, customRoles: CustomRole[]) => {
+    if (roleName === 'admin') {
+      return { can_manage_users: true, can_assign_matches: true, can_view_logs: true, can_ref_matches: true };
+    }
+    if (roleName === 'referee') {
+      return { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true };
+    }
+    const custom = customRoles.find(r => r.name === roleName);
+    return custom ? custom.permissions : { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true };
+  };
+
   const [viewMode, setViewMode] = useState<ViewMode>('REF');
-  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'ROLES'>('ASSIGNMENTS');
+  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'ROLES'>('ASSIGNMENTS');
   const [tournamentId, setTournamentId] = useState('');
   const [communityId, setCommunityId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -156,7 +173,12 @@ function AppContent() {
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [editingRole, setEditingRole] = useState<CustomRole | null>(null);
-  const [newUserForm, setNewUserForm] = useState({ username: '', password: '', role: 'referee' });
+  const [newUserForm, setNewUserForm] = useState({ 
+    username: '', 
+    password: '', 
+    role: 'referee',
+    permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true }
+  });
   const [newRoleForm, setNewRoleForm] = useState<Omit<CustomRole, 'id'>>({ 
     name: '', 
     description: '', 
@@ -169,6 +191,7 @@ function AppContent() {
   const [maxSets, setMaxSets] = useState(3);
   const [refTab, setRefTab] = useState<'DASHBOARD' | 'SCORER'>('DASHBOARD');
   const [showMatchLog, setShowMatchLog] = useState<Record<string, boolean>>({});
+  const [challongeApiCount, setChallongeApiCount] = useState(0);
 
   // Refs for tracking previous state to detect new events for notifications
   const prevAssignmentsRef = useRef<MatchAssignment[]>([]);
@@ -217,12 +240,18 @@ function AppContent() {
               await updateDoc(doc(db, 'users', currentUser.uid), { role: 'admin' });
             }
 
-            // Fetch custom role permissions if applicable
-            if (profile.role !== 'admin' && profile.role !== 'referee') {
-              const roleDoc = await getDocs(query(collection(db, 'custom_roles'), where('name', '==', profile.role)));
-              if (!roleDoc.empty) {
-                const roleData = roleDoc.docs[0].data() as CustomRole;
-                profile.permissions = roleData.permissions;
+            // Fetch permissions if not explicitly set on user profile
+            if (!profile.permissions) {
+              if (profile.role === 'admin') {
+                profile.permissions = { can_manage_users: true, can_assign_matches: true, can_view_logs: true, can_ref_matches: true };
+              } else if (profile.role === 'referee') {
+                profile.permissions = { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true };
+              } else {
+                const roleDoc = await getDocs(query(collection(db, 'custom_roles'), where('name', '==', profile.role)));
+                if (!roleDoc.empty) {
+                  const roleData = roleDoc.docs[0].data() as CustomRole;
+                  profile.permissions = roleData.permissions;
+                }
               }
             }
             
@@ -352,12 +381,24 @@ function AppContent() {
       (err) => handleFirestoreError(err, OperationType.LIST, 'tournaments')
     );
 
+    // Stats
+    const statsUnsubscribe = onSnapshot(
+      doc(db, 'stats', 'challonge'),
+      (snapshot) => {
+        if (snapshot.exists()) {
+          setChallongeApiCount(snapshot.data().challongeApiCount || 0);
+        }
+      },
+      (err) => console.error("Error fetching stats:", err)
+    );
+
     return () => {
       logsUnsubscribe();
       assignmentsUnsubscribe();
       usersUnsubscribe();
       rolesUnsubscribe();
       tournamentsUnsubscribe();
+      statsUnsubscribe();
     };
   }, [isAuthReady, user]);
 
@@ -536,12 +577,6 @@ function AppContent() {
       // Reset pending assignments and unaccepted assignments
       setSyncProgress('Cleaning up pending assignments...');
       setPendingAssignments({});
-      const grabbedAssignments = assignments.filter(a => a.status === 'grabbed');
-      for (const a of grabbedAssignments) {
-        if (a.id) {
-          await deleteDoc(doc(db, 'match_assignments', a.id));
-        }
-      }
 
       setSyncProgress('Fetching tournament data from Challonge...');
       const data = await syncTournament(id);
@@ -707,18 +742,34 @@ function AppContent() {
     setIsLoggingIn(true);
     const email = `${newUserForm.username.toLowerCase()}@clash.local`;
     try {
-      const cred = await createUserWithEmailAndPassword(auth, email, newUserForm.password);
+      // Create a temporary Firebase app to create the user without logging out the admin
+      const tempApp = getApps().find(app => app.name === 'temp') || initializeApp(firebaseConfig, 'temp');
+      const tempAuth = getAuth(tempApp);
+      
+      const cred = await createUserWithEmailAndPassword(tempAuth, email, newUserForm.password);
       const profile: UserProfile = {
         uid: cred.user.uid,
         username: newUserForm.username,
         role: newUserForm.role,
-        email: email
+        email: email,
+        permissions: newUserForm.permissions
       };
       await setDoc(doc(db, 'users', cred.user.uid), profile);
+      
+      // Sign out of the temporary app
+      await signOut(tempAuth);
+      
       setIsUserModalOpen(false);
-      setNewUserForm({ username: '', password: '', role: 'referee' });
+      setNewUserForm({ 
+        username: '', 
+        password: '', 
+        role: 'referee',
+        permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true }
+      });
+      toast.success('User created successfully');
     } catch (error: any) {
       setAuthError("Failed to create user: " + error.message);
+      toast.error("Failed to create user");
     } finally {
       setIsLoggingIn(false);
     }
@@ -731,7 +782,8 @@ function AppContent() {
     try {
       await updateDoc(doc(db, 'users', editingUser.uid), {
         username: editingUser.username,
-        role: editingUser.role
+        role: editingUser.role,
+        permissions: editingUser.permissions
       });
       setIsUserModalOpen(false);
       setEditingUser(null);
@@ -2153,26 +2205,45 @@ function AppContent() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     {allUsers.filter(u => u.role === 'referee' || customRoles.some(r => r.name === u.role)).map(u => (
-                      <span key={u.uid} className="bg-background border border-border px-3 py-1.5 rounded-lg text-xs font-bold text-muted-foreground">
+                      <div key={u.uid} className="bg-background border border-border px-3 py-1.5 rounded-lg text-xs font-bold text-muted-foreground flex items-center gap-2">
                         {u.username}
-                      </span>
+                        {(userProfile?.role === 'admin' || userProfile?.permissions?.can_manage_users) && (
+                          <button 
+                            onClick={() => {
+                              setEditingUser(u);
+                              setIsUserModalOpen(true);
+                            }}
+                            className="text-primary hover:text-primary/80 transition-colors"
+                          >
+                            <Edit size={12} />
+                          </button>
+                        )}
+                      </div>
                     ))}
                   </div>
                 </div>
 
                 <div className="bg-card p-6 rounded-3xl border border-border shadow-xl flex flex-col justify-between">
-                  <div className="flex items-center gap-3 mb-4">
-                    <div className="p-2 bg-primary/20 rounded-lg">
-                      <Download className="text-yellow-400" size={20} />
+                  <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center gap-3">
+                      <div className="p-2 bg-primary/20 rounded-lg">
+                        <Zap className="text-yellow-400" size={20} />
+                      </div>
+                      <div>
+                        <h3 className="text-lg font-bold text-white">API Requests</h3>
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wider font-bold">Challonge Counter</p>
+                      </div>
                     </div>
-                    <h3 className="text-lg font-bold text-white">Export Logs</h3>
+                    <div className="text-2xl font-black text-primary tabular-nums">
+                      {challongeApiCount.toLocaleString()}
+                    </div>
                   </div>
                   <button 
                     onClick={exportToExcel}
-                    className="w-full bg-white hover:bg-white/90 text-black px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2"
+                    className="w-full bg-white/5 hover:bg-white/10 text-white border border-white/10 px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2"
                   >
                     <Download size={16} />
-                    DOWNLOAD XLSX
+                    EXPORT LOGS (XLSX)
                   </button>
                 </div>
               </div>
@@ -2207,6 +2278,20 @@ function AppContent() {
                     Logged Matches
                   </button>
                 )}
+                {(userProfile?.role === 'admin' || userProfile?.permissions?.can_manage_users) && (
+                  <button 
+                    onClick={() => setOpsTab('USERS')}
+                    className={cn(
+                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      opsTab === 'USERS' 
+                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
+                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                    )}
+                  >
+                    <Users size={18} />
+                    Users
+                  </button>
+                )}
                 {userProfile?.role === 'admin' && (
                   <button 
                     onClick={() => setOpsTab('ROLES')}
@@ -2225,67 +2310,6 @@ function AppContent() {
 
               {opsTab === 'ASSIGNMENTS' ? (
                 <div className="space-y-8">
-                  {/* User Management Section */}
-                  {(userProfile?.role === 'admin' || userProfile?.permissions?.can_manage_users) && (
-                    <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
-                      <div className="p-6 border-b border-border flex justify-between items-center">
-                        <div className="flex items-center gap-3">
-                          <div className="p-2 bg-primary/20 rounded-lg">
-                            <Users className="text-yellow-400" size={20} />
-                          </div>
-                          <h3 className="text-lg font-bold text-white uppercase tracking-tight">User Management</h3>
-                        </div>
-                        <button 
-                          onClick={() => {
-                            setEditingUser(null);
-                            setNewUserForm({ username: '', password: '', role: 'referee' });
-                            setIsUserModalOpen(true);
-                          }}
-                          className="bg-primary hover:bg-primary/80 text-white px-4 py-2 rounded-xl font-bold text-xs transition-all flex items-center gap-2"
-                        >
-                          <Plus size={16} />
-                          NEW USER
-                        </button>
-                      </div>
-                      
-                      <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 bg-background/50">
-                        {allUsers.map(u => (
-                          <div key={u.uid} className="bg-card p-4 rounded-2xl border border-border flex items-center justify-between group">
-                            <div className="flex items-center gap-3">
-                              <div className="w-10 h-10 bg-background rounded-xl flex items-center justify-center border border-border">
-                                <User size={18} className="text-muted-foreground" />
-                              </div>
-                              <div>
-                                <p className="text-sm font-bold text-white">{u.username}</p>
-                                <p className="text-[10px] text-muted-foreground uppercase tracking-widest">{u.role}</p>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                              <button 
-                                onClick={() => {
-                                  setEditingUser(u);
-                                  setIsUserModalOpen(true);
-                                }}
-                                className="p-2 text-muted-foreground hover:text-yellow-400 transition-colors"
-                              >
-                                <Edit size={14} />
-                              </button>
-                              <button 
-                                onClick={() => {
-                                  setUserToDelete(u);
-                                  setIsDeleteModalOpen(true);
-                                }}
-                                className="p-2 text-muted-foreground hover:text-red-500 transition-colors"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
                   {/* Match Assignment Grid */}
                   <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
                     <div className="p-6 border-b border-border flex justify-between items-center">
@@ -2459,6 +2483,71 @@ function AppContent() {
                           )}
                         </tbody>
                       </table>
+                    </div>
+                  </div>
+                </div>
+              ) : opsTab === 'USERS' ? (
+                <div className="space-y-8">
+                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                    <div className="p-6 border-b border-border flex justify-between items-center">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 bg-primary/20 rounded-lg">
+                          <Users className="text-yellow-400" size={24} />
+                        </div>
+                        <h3 className="text-xl font-black text-white uppercase tracking-tight">User Management</h3>
+                      </div>
+                      <button 
+                        onClick={() => {
+                          setEditingUser(null);
+                          setNewUserForm({ 
+                            username: '', 
+                            password: '', 
+                            role: 'referee',
+                            permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true }
+                          });
+                          setIsUserModalOpen(true);
+                        }}
+                        className="bg-primary hover:bg-primary/80 text-white px-6 py-2 rounded-xl font-black text-xs uppercase tracking-widest transition-all flex items-center gap-2 shadow-lg shadow-primary/40"
+                      >
+                        <Plus size={16} />
+                        NEW USER
+                      </button>
+                    </div>
+                    
+                    <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 bg-background/50">
+                      {allUsers.map(u => (
+                        <div key={u.uid} className="bg-card p-5 rounded-2xl border border-border flex items-center justify-between group hover:border-primary/30 transition-all">
+                          <div className="flex items-center gap-4">
+                            <div className="w-12 h-12 bg-background rounded-xl flex items-center justify-center border border-border">
+                              <User size={20} className="text-muted-foreground" />
+                            </div>
+                            <div>
+                              <p className="text-base font-black text-white uppercase tracking-tight">{u.username}</p>
+                              <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold">{u.role}</p>
+                            </div>
+                          </div>
+                          <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <button 
+                              onClick={() => {
+                                setEditingUser(u);
+                                setIsUserModalOpen(true);
+                              }}
+                              className="p-2 hover:bg-primary/20 text-muted-foreground hover:text-primary rounded-lg transition-colors"
+                            >
+                              <Edit size={16} />
+                            </button>
+                            <button 
+                              onClick={() => {
+                                setUserToDelete(u);
+                                setIsDeleteModalOpen(true);
+                              }}
+                              className="p-2 hover:bg-red-500/20 text-muted-foreground hover:text-red-500 rounded-lg transition-colors"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
                     </div>
                   </div>
                 </div>
@@ -2734,10 +2823,15 @@ function AppContent() {
                     <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Role</label>
                     <select 
                       value={editingUser ? editingUser.role : newUserForm.role}
-                      onChange={(e) => editingUser
-                        ? setEditingUser({...editingUser, role: e.target.value})
-                        : setNewUserForm({...newUserForm, role: e.target.value})
-                      }
+                      onChange={(e) => {
+                        const newRole = e.target.value;
+                        const defaultPerms = getRolePermissions(newRole, customRoles);
+                        if (editingUser) {
+                          setEditingUser({...editingUser, role: newRole, permissions: defaultPerms});
+                        } else {
+                          setNewUserForm({...newUserForm, role: newRole, permissions: defaultPerms});
+                        }
+                      }}
                       className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
                     >
                       <option value="referee">Referee</option>
@@ -2747,6 +2841,46 @@ function AppContent() {
                       ))}
                     </select>
                   </div>
+
+                  {/* Permissions Section */}
+                  <div className="pt-2">
+                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-4 block">Override Permissions</label>
+                    <div className="grid grid-cols-2 gap-3">
+                      {[
+                        { id: 'can_ref_matches', label: 'Ref Matches' },
+                        { id: 'can_assign_matches', label: 'Assign' },
+                        { id: 'can_view_logs', label: 'Logs' },
+                        { id: 'can_manage_users', label: 'Users' }
+                      ].map(perm => (
+                        <label key={perm.id} className="flex items-center gap-2 p-2 bg-background rounded-lg border border-border cursor-pointer hover:border-primary/50 transition-colors">
+                          <input 
+                            type="checkbox"
+                            checked={editingUser 
+                              ? (editingUser.permissions?.[perm.id as keyof UserProfile['permissions']] || false)
+                              : (newUserForm.permissions?.[perm.id as keyof UserProfile['permissions']] || false)
+                            }
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              if (editingUser) {
+                                setEditingUser({
+                                  ...editingUser, 
+                                  permissions: { ...(editingUser.permissions || getRolePermissions(editingUser.role, customRoles)), [perm.id]: checked }
+                                });
+                              } else {
+                                setNewUserForm({
+                                  ...newUserForm, 
+                                  permissions: { ...newUserForm.permissions, [perm.id]: checked }
+                                });
+                              }
+                            }}
+                            className="w-4 h-4 rounded border-border text-primary focus:ring-primary/50"
+                          />
+                          <span className="text-[10px] font-bold text-white uppercase">{perm.label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="flex gap-3 pt-4">
                     <button 
                       type="button"
@@ -2807,7 +2941,23 @@ function AppContent() {
                   </div>
                   
                   <div>
-                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-4 block">Permissions</label>
+                    <div className="flex items-center justify-between mb-4">
+                      <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold block">Permissions</label>
+                      <button 
+                        onClick={() => setNewRoleForm({
+                          ...newRoleForm,
+                          permissions: {
+                            can_manage_users: false,
+                            can_assign_matches: false,
+                            can_view_logs: false,
+                            can_ref_matches: false
+                          }
+                        })}
+                        className="text-[10px] uppercase tracking-widest text-primary hover:text-primary/80 font-bold transition-colors"
+                      >
+                        Clear All
+                      </button>
+                    </div>
                     <div className="space-y-3">
                       <label className="flex items-center justify-between p-3 bg-background rounded-xl border border-border cursor-pointer hover:border-primary/50 transition-colors">
                         <span className="text-sm font-bold text-white">Manage Users</span>

@@ -1,6 +1,11 @@
 import { Participant, Match, Tournament } from '../types';
+import { incrementChallongeApiCount } from '../firebase';
 
 async function fetchFromBackend(endpoint: string, options: RequestInit = {}) {
+  // Increment the counter in Firestore
+  // We don't await it to avoid blocking the API call
+  incrementChallongeApiCount().catch(err => console.error("Error incrementing API count:", err));
+
   const response = await fetch(`/api/challonge/${endpoint}`, {
     ...options,
     headers: {

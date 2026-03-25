@@ -120,6 +120,18 @@
         "permissions": { "type": "array", "items": { "type": "string" } }
       },
       "required": ["name", "description", "permissions"]
+    },
+    "Stats": {
+      "title": "Stats",
+      "description": "Global statistics and counters.",
+      "type": "object",
+      "properties": {
+        "challongeApiCount": {
+          "type": "integer",
+          "description": "Total number of Challonge API requests made."
+        }
+      },
+      "required": ["challongeApiCount"]
     }
   },
   "firestore": {
@@ -142,6 +154,10 @@
     "/custom_roles/{roleId}": {
       "schema": "CustomRole",
       "description": "Collection of custom user roles."
+    },
+    "/stats/{statId}": {
+      "schema": "Stats",
+      "description": "Collection of global statistics."
     }
   }
 }

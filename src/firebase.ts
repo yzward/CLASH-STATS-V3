@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApp, getApps } from 'firebase/app';
 import { 
   getAuth, 
   signInWithEmailAndPassword, 
@@ -22,6 +22,7 @@ import {
   addDoc,
   deleteDoc,
   updateDoc,
+  increment,
   enableMultiTabIndexedDbPersistence
 } from 'firebase/firestore';
 
@@ -64,7 +65,28 @@ export {
   onSnapshot,
   addDoc,
   deleteDoc,
-  updateDoc
+  updateDoc,
+  increment,
+  firebaseConfig,
+  initializeApp,
+  getAuth,
+  getApp,
+  getApps
+};
+
+/**
+ * Increments the global Challonge API request counter in Firestore.
+ */
+export const incrementChallongeApiCount = async () => {
+  const statsRef = doc(db, 'stats', 'challonge');
+  try {
+    // Use setDoc with merge: true to create the document if it doesn't exist
+    await setDoc(statsRef, { 
+      challongeApiCount: increment(1) 
+    }, { merge: true });
+  } catch (error) {
+    console.error("Failed to increment Challonge API count:", error);
+  }
 };
 
 // Validate Connection to Firestore
