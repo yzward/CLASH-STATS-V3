@@ -689,13 +689,20 @@ function AppContent() {
   const assignMatch = async (matchId: number, userUid: string, status: MatchAssignment['status'] = 'grabbed') => {
     if (!tournament || !user) return;
     const path = 'match_assignments';
+    const docId = matchId.toString();
+    
     try {
-      // Remove existing assignment for this match if any
-      const existing = assignments.find(a => a.matchId === matchId.toString());
-      if (existing?.id) {
-        await deleteDoc(doc(db, path, existing.id));
+      // Clean up any stale assignments with old auto-generated IDs for this match
+      const staleAssignments = assignments.filter(a => a.matchId === docId && a.id !== docId);
+      for (const stale of staleAssignments) {
+        try {
+          await deleteDoc(doc(db, path, stale.id));
+        } catch (err) {
+          // Ignore errors if we can't delete someone else's stale assignment
+          console.warn('Could not delete stale assignment:', stale.id);
+        }
       }
-      
+
       if (userUid) {
         const assignment: Omit<MatchAssignment, 'id'> = {
           matchId: matchId.toString(),
@@ -705,10 +712,14 @@ function AppContent() {
           timestamp: serverTimestamp(),
           status: status
         };
-        await addDoc(collection(db, path), assignment);
+        // Use setDoc with matchId as document ID to ensure uniqueness and prevent race conditions
+        await setDoc(doc(db, path, docId), assignment);
+      } else {
+        // Unassigning
+        await deleteDoc(doc(db, path, docId));
       }
     } catch (e) {
-      handleFirestoreError(e, OperationType.CREATE, path);
+      handleFirestoreError(e, OperationType.WRITE, `${path}/${docId}`);
     }
   };
 
@@ -1226,10 +1237,10 @@ function AppContent() {
 
   const [isPostingToDiscord, setIsPostingToDiscord] = useState(false);
 
-  const getStandings = (logs: MatchLog[], participants: Participant[], currentTournamentId?: string) => {
+  const getStandings = (logs: MatchLog[], participants: Participant[], currentTournamentId?: string, matches?: Match[]) => {
     const playerStats: Record<string, any> = {};
     participants.forEach(p => {
-      playerStats[p.id] = {
+      playerStats[p.id.toString()] = {
         name: p.display_name || p.name,
         wins: 0,
         losses: 0,
@@ -1250,48 +1261,69 @@ function AppContent() {
     const matchIds = Array.from(new Set(filteredLogs.map(l => l.matchId.toString())));
     matchIds.forEach(mId => {
       const mLogs = filteredLogs.filter(l => l.matchId.toString() === mId);
-      const s1 = mLogs.filter(l => l.scoringPlayer === 1).reduce((acc, l) => acc + l.pointsAwarded, 0);
-      const s2 = mLogs.filter(l => l.scoringPlayer === 2).reduce((acc, l) => acc + l.pointsAwarded, 0);
       
-      const match = tournament?.matches.find(m => m.id.toString() === mId);
-      if (match) {
-        if (match.player1_id && playerStats[match.player1_id]) {
-          if (s1 > s2) playerStats[match.player1_id].wins++;
-          else if (s2 > s1) playerStats[match.player1_id].losses++;
-          playerStats[match.player1_id].points += s1;
-        }
-        if (match.player2_id && playerStats[match.player2_id]) {
-          if (s2 > s1) playerStats[match.player2_id].wins++;
-          else if (s1 > s2) playerStats[match.player2_id].losses++;
-          playerStats[match.player2_id].points += s2;
-        }
-      }
+      // Correctly calculate scores: Penalties give points to the OPPONENT
+      const s1 = mLogs.reduce((acc, l) => {
+        if (l.pointType === 'Penalty') return acc + (l.scoringPlayer === 2 ? l.pointsAwarded : 0);
+        return acc + (l.scoringPlayer === 1 ? l.pointsAwarded : 0);
+      }, 0);
+      
+      const s2 = mLogs.reduce((acc, l) => {
+        if (l.pointType === 'Penalty') return acc + (l.scoringPlayer === 1 ? l.pointsAwarded : 0);
+        return acc + (l.scoringPlayer === 2 ? l.pointsAwarded : 0);
+      }, 0);
 
-      mLogs.forEach(l => {
-        const match = tournament?.matches.find(m => m.id.toString() === mId);
-        if (!match) return;
-        
-        const type = l.pointType.toLowerCase();
-        
-        if (type === 'penalty') {
-          // Penalty is recorded for the player who COMMITTED it (the one who didn't get points)
-          const committerId = l.scoringPlayer === 1 ? match.player2_id : match.player1_id;
-          if (committerId && playerStats[committerId]) {
-            playerStats[committerId].pen++;
-          }
-        } else {
-          const playerId = l.scoringPlayer === 1 ? match.player1_id : match.player2_id;
-          if (playerId && playerStats[playerId]) {
-            if (type === 'xtreme') playerStats[playerId].ext++;
-            if (type === 'over') playerStats[playerId].ovr++;
-            if (type === 'burst') playerStats[playerId].bur++;
-            if (type === 'spin') playerStats[playerId].spn++;
-          }
+      const match = (matches || tournament?.matches || []).find(m => m.id.toString() === mId);
+      if (match) {
+        const p1Stats = match.player1_id !== null ? playerStats[match.player1_id.toString()] : null;
+        const p2Stats = match.player2_id !== null ? playerStats[match.player2_id.toString()] : null;
+
+        if (p1Stats) {
+          if (s1 > s2) p1Stats.wins++;
+          else if (s2 > s1) p1Stats.losses++;
+          p1Stats.points += s1;
         }
-      });
+        if (p2Stats) {
+          if (s2 > s1) p2Stats.wins++;
+          else if (s1 > s2) p2Stats.losses++;
+          p2Stats.points += s2;
+        }
+
+        mLogs.forEach(l => {
+          const type = l.pointType.toLowerCase();
+          
+          if (type === 'penalty') {
+            // Penalty is recorded for the player who COMMITTED it
+            const committerId = l.scoringPlayer === 1 ? match.player1_id : match.player2_id;
+            if (committerId !== null && committerId !== undefined) {
+              const stats = playerStats[committerId.toString()];
+              if (stats) stats.pen++;
+            }
+          } else {
+            const playerId = l.scoringPlayer === 1 ? match.player1_id : match.player2_id;
+            if (playerId !== null && playerId !== undefined) {
+              const stats = playerStats[playerId.toString()];
+              if (stats) {
+                if (type === 'xtreme') stats.ext++;
+                else if (type === 'over') stats.ovr++;
+                else if (type === 'burst') stats.bur++;
+                else if (type === 'spin') stats.spn++;
+                else if (type === 'penalty') stats.pen++;
+              }
+            }
+          }
+        });
+      }
     });
 
-    return Object.values(playerStats).sort((a, b) => b.wins - a.wins || b.ext - a.ext || b.points - a.points);
+    return Object.values(playerStats).sort((a, b) => 
+      b.wins - a.wins || 
+      b.ext - a.ext || 
+      b.ovr - a.ovr || 
+      b.bur - a.bur || 
+      b.spn - a.spn || 
+      b.points - a.points
+    );
   };
 
   const handlePostToDiscord = async () => {
@@ -1307,7 +1339,7 @@ function AppContent() {
         return a?.status === 'submitted';
       });
 
-      const standings = getStandings(matchLogs, tournament.participants, tournament.id.toString());
+      const standings = getStandings(matchLogs, tournament.participants, tournament.id.toString(), tournament.matches);
       const tournamentLogs = matchLogs.filter(l => l.tournamentId.toString() === tournament.id.toString());
       const totals = {
         matches: submittedMatches.length,
@@ -1430,7 +1462,7 @@ function AppContent() {
     });
 
     // Tab 2: Player Standings
-    const standings = getStandings(matchLogs, tournament.participants, tournament.id.toString());
+    const standings = getStandings(matchLogs, tournament.participants, tournament.id.toString(), tournament.matches);
     const standingsData = standings.map(p => ({
         'Blader Name': p.name,
         'Win/Loss': `${p.wins}W - ${p.losses}L`,
@@ -2007,6 +2039,8 @@ function AppContent() {
                               <div className="grid grid-cols-3 gap-1.5 sm:gap-2 flex-[1.5]">
                                 <ScoreButton label="EXT" pts={3} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Xtreme', 3)} />
                                 <ScoreButton label="OVR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Over', 2)} />
+                                <ScoreButton label="BUR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Burst', 2)} />
+                                <ScoreButton label="SPN" pts={1} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Spin', 1)} />
                                 <ScoreButton 
                                   label="WRN" 
                                   pts={0} 
@@ -2014,8 +2048,6 @@ function AppContent() {
                                   onClick={() => recordPoint(isSwapped ? 2 : 1, 'Warning', 0)} 
                                   className="bg-amber-500/10 border-amber-500/30 text-amber-500 hover:bg-amber-500/20"
                                 />
-                                <ScoreButton label="BUR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Burst', 2)} />
-                                <ScoreButton label="SPN" pts={1} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Spin', 1)} />
                                 <ScoreButton 
                                   label="PEN" 
                                   pts={1} 
@@ -2121,6 +2153,10 @@ function AppContent() {
                             {/* Score and Main Actions */}
                             <div className="flex items-center justify-between gap-4 sm:gap-6 flex-row-reverse">
                               <div className="grid grid-cols-3 gap-1.5 sm:gap-2 flex-[1.5]">
+                                <ScoreButton label="EXT" pts={3} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Xtreme', 3)} />
+                                <ScoreButton label="OVR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Over', 2)} />
+                                <ScoreButton label="BUR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Burst', 2)} />
+                                <ScoreButton label="SPN" pts={1} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Spin', 1)} />
                                 <ScoreButton 
                                   label="WRN" 
                                   pts={0} 
@@ -2128,8 +2164,6 @@ function AppContent() {
                                   onClick={() => recordPoint(isSwapped ? 1 : 2, 'Warning', 0)} 
                                   className="bg-amber-500/10 border-amber-500/30 text-amber-500 hover:bg-amber-500/20"
                                 />
-                                <ScoreButton label="OVR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Over', 2)} />
-                                <ScoreButton label="EXT" pts={3} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Xtreme', 3)} />
                                 <ScoreButton 
                                   label="PEN" 
                                   pts={1} 
@@ -2137,8 +2171,6 @@ function AppContent() {
                                   onClick={() => recordPoint(isSwapped ? 1 : 2, 'Penalty', 1)} 
                                   className="bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20"
                                 />
-                                <ScoreButton label="SPN" pts={1} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Spin', 1)} />
-                                <ScoreButton label="BUR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Burst', 2)} />
                               </div>
                               <div className="flex-1 flex flex-col items-center justify-center">
                                 <span className={cn(

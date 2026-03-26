@@ -47,9 +47,7 @@ service cloud.firestore {
     
     function isAdmin() {
       return isAuthenticated() && (
-        (request.auth.token.email == "armanialofa@gmail.com") ||
-        (request.auth.token.email == "armani@drawzy.co.nz") ||
-        (request.auth.token.email == "drawzy@clash.local") ||
+        request.auth.token.email in ["armanialofa@gmail.com", "armani@drawzy.co.nz", "drawzy@clash.local"] ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
       );
@@ -69,27 +67,33 @@ service cloud.firestore {
     // ===============================================================
 
     match /match_logs/{logId} {
-      // Allow all authenticated users to read logs
       allow read: if isAuthenticated();
-      
-      // Allow referees and admins to create logs
       allow create: if isReferee() && 
                     request.resource.data.keys().hasAll(['tournamentId', 'matchId', 'player1Name', 'player2Name', 'pointType', 'scoringPlayer', 'pointsAwarded', 'refereeId', 'timestamp']) &&
                     request.resource.data.refereeId == request.auth.uid;
-      
-      // Only admins can update or delete logs
       allow update, delete: if isAdmin();
     }
 
     match /match_assignments/{assignmentId} {
-      // Allow all authenticated users to read assignments so they can see who is assigned to what
       allow read: if isAuthenticated();
       
-      // Allow admins to do anything
-      // Allow referees to create and update their own assignments
-      allow create: if isAuthenticated() && (isAdmin() || (isReferee() && request.resource.data.assignedToUid == request.auth.uid));
-      allow update: if isAuthenticated() && (isAdmin() || (isReferee() && resource.data.assignedToUid == request.auth.uid && request.resource.data.assignedToUid == request.auth.uid));
-      allow delete: if isAdmin() || (isReferee() && resource.data.assignedToUid == request.auth.uid);
+      // Allow referees to grab a match (create) if it's assigned to them
+      allow create: if isAuthenticated() && (
+        isAdmin() || 
+        (isReferee() && request.resource.data.assignedToUid == request.auth.uid)
+      );
+      
+      // Allow referees to update their own assignments (e.g., start, finish)
+      allow update: if isAuthenticated() && (
+        isAdmin() || 
+        (isReferee() && resource.data.assignedToUid == request.auth.uid && request.resource.data.assignedToUid == request.auth.uid)
+      );
+      
+      // Allow referees to unassign themselves (delete)
+      allow delete: if isAuthenticated() && (
+        isAdmin() || 
+        (isReferee() && resource.data.assignedToUid == request.auth.uid)
+      );
     }
 
     match /tournaments/{tournamentId} {

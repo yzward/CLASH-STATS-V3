@@ -167,7 +167,7 @@ async function startServer() {
 
     // Compact 11+ (High Density)
     const remainingStandings = (standings || []).slice(10).map((s: any, i: number) => {
-      return `\`#${i + 11}\` **${s.name}** (${s.wins}-${s.losses})`;
+      return `\`#${i + 11}\` **${s.name}** (${s.wins}-${s.losses}) \`B:${s.bur}|E:${s.ext}|O:${s.ovr}\``;
     }).join(' • ');
 
     const safeTotals = {
