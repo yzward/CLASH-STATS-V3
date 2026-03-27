@@ -1133,6 +1133,23 @@ function AppContent() {
     }
   };
 
+  const handleRemoveTempRef = async (request: any) => {
+    try {
+      // 1. Delete the request document
+      await deleteDoc(doc(db, 'temp_ref_requests', request.id));
+      
+      // 2. If it was an approved temp ref (not remote), delete the user profile too
+      if (request.status === 'approved' && !request.targetUid) {
+        await deleteDoc(doc(db, 'users', request.uid));
+      }
+      
+      toast.success(`Removed request from ${request.name}`);
+    } catch (error: any) {
+      console.error('Remove Temp Ref Error:', error);
+      toast.error('Failed to remove request');
+    }
+  };
+
   const handleCreateTournament = async () => {
     if (!newTournamentName.trim()) {
       toast.error('Please enter a tournament name');
@@ -4368,24 +4385,37 @@ function AppContent() {
                                   </span>
                                 </td>
                                 <td className="px-8 py-6 text-right">
-                                  {request.status === 'pending' && (
-                                    <div className="flex justify-end gap-2">
-                                      <button 
-                                        onClick={() => handleDenyTempRef(request)}
-                                        className="p-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-all"
-                                        title="Deny Request"
-                                      >
-                                        <X size={16} />
-                                      </button>
-                                      <button 
-                                        onClick={() => handleApproveTempRef(request)}
-                                        className="p-2 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded-lg transition-all"
-                                        title="Approve Request"
-                                      >
-                                        <Check size={16} />
-                                      </button>
-                                    </div>
-                                  )}
+                                  <div className="flex justify-end gap-2">
+                                    {request.status === 'pending' && (
+                                      <>
+                                        <button 
+                                          onClick={() => handleDenyTempRef(request)}
+                                          className="p-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-all"
+                                          title="Deny Request"
+                                        >
+                                          <X size={16} />
+                                        </button>
+                                        <button 
+                                          onClick={() => handleApproveTempRef(request)}
+                                          className="p-2 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded-lg transition-all"
+                                          title="Approve Request"
+                                        >
+                                          <Check size={16} />
+                                        </button>
+                                      </>
+                                    )}
+                                    <button 
+                                      onClick={() => {
+                                        if (confirm(`Are you sure you want to remove the request from ${request.name}?`)) {
+                                          handleRemoveTempRef(request);
+                                        }
+                                      }}
+                                      className="p-2 bg-muted/50 text-muted-foreground hover:bg-red-500/20 hover:text-red-400 rounded-lg transition-all"
+                                      title="Remove Request"
+                                    >
+                                      <Trash2 size={16} />
+                                    </button>
+                                  </div>
                                 </td>
                               </tr>
                             ))}
