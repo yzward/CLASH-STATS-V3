@@ -125,7 +125,7 @@ function AppContent() {
   };
 
   const [viewMode, setViewMode] = useState<ViewMode>('REF');
-  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'TOURNAMENTS' | 'STANDINGS' | 'TEMP_REFS'>('ASSIGNMENTS');
+  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'TOURNAMENTS' | 'STANDINGS'>('ASSIGNMENTS');
   const [tournamentId, setTournamentId] = useState('');
   const [communityId, setCommunityId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -3331,7 +3331,7 @@ function AppContent() {
                   <button 
                     onClick={() => setOpsTab('USERS')}
                     className={cn(
-                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2 relative",
                       opsTab === 'USERS' 
                         ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
                         : "bg-card border-border text-muted-foreground hover:border-primary/30"
@@ -3339,20 +3339,11 @@ function AppContent() {
                   >
                     <Users size={18} />
                     Users & Roles
-                  </button>
-                )}
-                {userProfile?.role === 'admin' && (
-                  <button 
-                    onClick={() => setOpsTab('TEMP_REFS')}
-                    className={cn(
-                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
-                      opsTab === 'TEMP_REFS' 
-                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
-                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                    {allTempRefRequests.filter(r => r.status === 'pending').length > 0 && (
+                      <span className="absolute -top-2 -right-2 w-5 h-5 bg-yellow-500 text-black text-[10px] font-black rounded-full flex items-center justify-center border-2 border-background animate-pulse">
+                        {allTempRefRequests.filter(r => r.status === 'pending').length}
+                      </span>
                     )}
-                  >
-                    <UserPlus size={18} />
-                    Temp Refs
                   </button>
                 )}
               </div>
@@ -4121,97 +4112,98 @@ function AppContent() {
                     </div>
                   </div>
                 </div>
-              ) : opsTab === 'TEMP_REFS' ? (
-                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
-                    <div className="p-6 border-b border-border flex justify-between items-center">
-                      <div className="flex items-center gap-3">
-                        <div className="p-2 bg-primary/20 rounded-lg">
-                          <UserPlus className="text-yellow-400" size={24} />
-                        </div>
-                        <h3 className="text-xl font-black text-white uppercase tracking-tight">Temporary Referee Requests</h3>
-                      </div>
-                      <div className="text-[10px] bg-background border border-border px-3 py-1 rounded-full font-bold text-muted-foreground uppercase tracking-widest">
-                        {allTempRefRequests.filter(r => r.status === 'pending').length} PENDING
-                      </div>
-                    </div>
-                    
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr className="border-b border-border bg-muted/30">
-                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Name</th>
-                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Type</th>
-                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Requested At</th>
-                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Status</th>
-                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest text-right">Actions</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-border">
-                          {allTempRefRequests.map(request => (
-                            <tr key={request.id} className="hover:bg-card/30 transition-colors">
-                              <td className="px-8 py-6">
-                                <span className="text-sm font-black text-white uppercase">{request.name}</span>
-                              </td>
-                              <td className="px-8 py-6">
-                                <span className={cn(
-                                  "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
-                                  request.isRemoteSignIn ? "bg-blue-500/10 text-blue-400" : "bg-purple-500/10 text-purple-400"
-                                )}>
-                                  {request.isRemoteSignIn ? `Remote: ${request.name}` : 'New Temp Ref'}
-                                </span>
-                              </td>
-                              <td className="px-8 py-6">
-                                <span className="text-xs font-mono text-muted-foreground">
-                                  {request.createdAt instanceof Timestamp ? request.createdAt.toDate().toLocaleString() : 'N/A'}
-                                </span>
-                              </td>
-                              <td className="px-8 py-6">
-                                <span className={cn(
-                                  "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
-                                  request.status === 'pending' ? "bg-yellow-500/10 text-yellow-400" :
-                                  request.status === 'approved' ? "bg-green-500/10 text-green-400" :
-                                  "bg-red-500/10 text-red-400"
-                                )}>
-                                  {request.status}
-                                </span>
-                              </td>
-                              <td className="px-8 py-6 text-right">
-                                {request.status === 'pending' && (
-                                  <div className="flex justify-end gap-2">
-                                    <button 
-                                      onClick={() => handleDenyTempRef(request)}
-                                      className="p-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-all"
-                                      title="Deny Request"
-                                    >
-                                      <X size={16} />
-                                    </button>
-                                    <button 
-                                      onClick={() => handleApproveTempRef(request)}
-                                      className="p-2 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded-lg transition-all"
-                                      title="Approve Request"
-                                    >
-                                      <Check size={16} />
-                                    </button>
-                                  </div>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                          {allTempRefRequests.length === 0 && (
-                            <tr>
-                              <td colSpan={4} className="px-8 py-12 text-center text-muted-foreground italic">
-                                No temporary referee requests found.
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                </div>
               ) : opsTab === 'USERS' ? (
                 <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  {/* Temporary Referee Requests */}
+                  {userProfile?.role === 'admin' && (
+                    <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                      <div className="p-6 border-b border-border flex justify-between items-center">
+                        <div className="flex items-center gap-3">
+                          <div className="p-2 bg-primary/20 rounded-lg">
+                            <UserPlus className="text-yellow-400" size={24} />
+                          </div>
+                          <h3 className="text-xl font-black text-white uppercase tracking-tight">Temporary Referee Requests</h3>
+                        </div>
+                        <div className="text-[10px] bg-background border border-border px-3 py-1 rounded-full font-bold text-muted-foreground uppercase tracking-widest">
+                          {allTempRefRequests.filter(r => r.status === 'pending').length} PENDING
+                        </div>
+                      </div>
+                      
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-border bg-muted/30">
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Name</th>
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Type</th>
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Requested At</th>
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Status</th>
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest text-right">Actions</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {allTempRefRequests.map(request => (
+                              <tr key={request.id} className="hover:bg-card/30 transition-colors">
+                                <td className="px-8 py-6">
+                                  <span className="text-sm font-black text-white uppercase">{request.name}</span>
+                                </td>
+                                <td className="px-8 py-6">
+                                  <span className={cn(
+                                    "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
+                                    request.isRemoteSignIn ? "bg-blue-500/10 text-blue-400" : "bg-purple-500/10 text-purple-400"
+                                  )}>
+                                    {request.isRemoteSignIn ? `Remote: ${request.name}` : 'New Temp Ref'}
+                                  </span>
+                                </td>
+                                <td className="px-8 py-6">
+                                  <span className="text-xs font-mono text-muted-foreground">
+                                    {request.createdAt instanceof Timestamp ? request.createdAt.toDate().toLocaleString() : 'N/A'}
+                                  </span>
+                                </td>
+                                <td className="px-8 py-6">
+                                  <span className={cn(
+                                    "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
+                                    request.status === 'pending' ? "bg-yellow-500/10 text-yellow-400" :
+                                    request.status === 'approved' ? "bg-green-500/10 text-green-400" :
+                                    "bg-red-500/10 text-red-400"
+                                  )}>
+                                    {request.status}
+                                  </span>
+                                </td>
+                                <td className="px-8 py-6 text-right">
+                                  {request.status === 'pending' && (
+                                    <div className="flex justify-end gap-2">
+                                      <button 
+                                        onClick={() => handleDenyTempRef(request)}
+                                        className="p-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-all"
+                                        title="Deny Request"
+                                      >
+                                        <X size={16} />
+                                      </button>
+                                      <button 
+                                        onClick={() => handleApproveTempRef(request)}
+                                        className="p-2 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded-lg transition-all"
+                                        title="Approve Request"
+                                      >
+                                        <Check size={16} />
+                                      </button>
+                                    </div>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                            {allTempRefRequests.length === 0 && (
+                              <tr>
+                                <td colSpan={5} className="px-8 py-12 text-center text-muted-foreground italic">
+                                  No temporary referee requests found.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
                   {/* User Management */}
                   <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
                     <div className="p-6 border-b border-border flex justify-between items-center">
