@@ -160,6 +160,10 @@ function AppContent() {
   const [matchLogs, setMatchLogs] = useState<MatchLog[]>([]);
   const [assignments, setAssignments] = useState<MatchAssignment[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const allUsersRef = useRef<UserProfile[]>([]);
+  useEffect(() => {
+    allUsersRef.current = allUsers;
+  }, [allUsers]);
   const [standingsFilterType, setStandingsFilterType] = useState<'TOURNAMENT' | 'PLAYER_LIST'>('TOURNAMENT');
   const [standingsTournamentId, setStandingsTournamentId] = useState<string>('');
   const [wpTables, setWpTables] = useState<any[]>([]);
@@ -177,7 +181,7 @@ function AppContent() {
   const handleSetCurrentSet = async (val: number) => {
     setCurrentSet(val);
     if (currentMatch && user) {
-      const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+      const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
       if (assignment?.id) {
         await updateDoc(doc(db, 'match_assignments', assignment.id), {
           setsToWin: val
@@ -188,7 +192,7 @@ function AppContent() {
   const handleSetPointCap = async (val: number) => {
     setPointCap(val);
     if (currentMatch && user) {
-      const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+      const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
       if (assignment?.id) {
         await updateDoc(doc(db, 'match_assignments', assignment.id), {
           pointCap: val
@@ -222,6 +226,10 @@ function AppContent() {
     tempRefRequestRef.current = tempRefRequest;
   }, [tempRefRequest]);
   const [allTempRefRequests, setAllTempRefRequests] = useState<any[]>([]);
+  const allTempRefRequestsRef = useRef<any[]>([]);
+  useEffect(() => {
+    allTempRefRequestsRef.current = allTempRefRequests;
+  }, [allTempRefRequests]);
   const [isFinishing, setIsFinishing] = useState(false);
   const [matchFeedback, setMatchFeedback] = useState('');
   const [pendingAssignments, setPendingAssignments] = useState<Record<string, string>>({});
@@ -342,11 +350,27 @@ function AppContent() {
             const requestData = snapshot.docs[0].data();
             setTempRefRequest(requestData);
 
-            // If approved and has a targetUid (Remote Sign-in), load that profile
-            if (requestData.status === 'approved' && requestData.targetUid) {
-              const targetDoc = await getDoc(doc(db, 'users', requestData.targetUid));
-              if (targetDoc.exists()) {
-                setUserProfile(targetDoc.data() as UserProfile);
+            // If approved, load profile (either targetUid or mock for regular temp ref)
+            if (requestData.status === 'approved') {
+              if (requestData.targetUid) {
+                const targetDoc = await getDoc(doc(db, 'users', requestData.targetUid));
+                if (targetDoc.exists()) {
+                  setUserProfile(targetDoc.data() as UserProfile);
+                }
+              } else {
+                // Regular temp ref - mock a profile so UI works
+                setUserProfile({
+                  uid: currentUser.uid,
+                  username: requestData.name,
+                  email: currentUser.email || 'temp@referee.com',
+                  role: 'temp_ref',
+                  permissions: { 
+                    can_manage_users: false, 
+                    can_assign_matches: false, 
+                    can_view_logs: false, 
+                    can_ref_matches: true 
+                  }
+                });
               }
             }
           } else {
@@ -410,7 +434,7 @@ function AppContent() {
           // 1. Referee Notifications: New Assignments
           if (userProfile.role === 'referee' || userProfile.permissions?.can_ref_matches) {
             const myNewAssignments = newAssignments.filter(a => 
-              a.assignedToUid === user.uid && 
+              a.assignedToUid === (userProfile?.uid || user.uid) && 
               !prevAssignmentsRef.current.some(pa => pa.id === a.id)
             );
             
@@ -429,7 +453,8 @@ function AppContent() {
               
               // Started Match (status: logged)
               if (a.status === 'logged' && (!prevA || prevA.status !== 'logged')) {
-                const refName = allUsers.find(u => u.uid === a.assignedToUid)?.username || 'A referee';
+                const refName = assignableUsersRef.current.find(u => u.uid === a.assignedToUid)?.username || 
+                               'A referee';
                 toast.success('Match Started', {
                   description: `${refName} started match #${a.matchId}`,
                   icon: <Clock className="text-yellow-400" size={16} />,
@@ -438,7 +463,8 @@ function AppContent() {
               
               // Finished Match (status: submitted)
               if (a.status === 'submitted' && (!prevA || prevA.status !== 'submitted')) {
-                const refName = allUsers.find(u => u.uid === a.assignedToUid)?.username || 'A referee';
+                const refName = assignableUsersRef.current.find(u => u.uid === a.assignedToUid)?.username || 
+                               'A referee';
                 toast.success('Match Finished', {
                   description: `${refName} completed match #${a.matchId}`,
                   icon: <CheckCircle2 className="text-yellow-400" size={16} />,
@@ -1636,7 +1662,7 @@ function AppContent() {
     try {
       const winnerId = setsWon1 > setsWon2 ? currentMatch.player1_id : currentMatch.player2_id;
       if (winnerId) {
-        const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+        const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
         const setsToWin = assignment?.setsToWin || currentSet;
         const currentPointCap = assignment?.pointCap || pointCap;
         
@@ -1666,7 +1692,7 @@ function AppContent() {
       }
       
       // Update assignment status
-      const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+      const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
       if (assignment?.id) {
         try {
           await updateDoc(doc(db, 'match_assignments', assignment.id), {
@@ -1854,11 +1880,35 @@ function AppContent() {
     }
   };
 
+  const assignableUsers = useMemo(() => {
+    const users = [...allUsers];
+    allTempRefRequests.forEach(req => {
+      if (req.status === 'approved' && !req.targetUid) {
+        // Only add if not already in users (to avoid duplicates if someone was converted)
+        if (!users.some(u => u.uid === req.uid)) {
+          users.push({
+            uid: req.uid,
+            username: req.name,
+            role: 'temp_ref',
+            email: 'temp@clash.local',
+            permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true }
+          } as UserProfile);
+        }
+      }
+    });
+    return users;
+  }, [allUsers, allTempRefRequests]);
+
+  const assignableUsersRef = useRef<UserProfile[]>([]);
+  useEffect(() => {
+    assignableUsersRef.current = assignableUsers;
+  }, [assignableUsers]);
+
   const myAssignedMatches = useMemo(() => {
     if (!tournament || !user) return [];
     const myIds = assignments.filter(a => a.assignedToUid === (userProfile?.uid || user.uid)).map(a => a.matchId);
     return tournament.matches.filter(m => myIds.includes(m.id.toString()));
-  }, [tournament, assignments, user]);
+  }, [tournament, assignments, user, userProfile]);
 
   const availableMatches = useMemo(() => {
     if (!tournament) return [];
@@ -2121,7 +2171,7 @@ function AppContent() {
       }
 
       const winner = displayS1 > displayS2 ? getPlayerName(m.player1_id) : displayS2 > displayS1 ? getPlayerName(m.player2_id) : 'Draw';
-      const referee = allUsers.find(u => u.uid === assignment?.assignedToUid)?.username || assignment?.assignedToUid || 'Unknown';
+      const referee = assignableUsers.find(u => u.uid === assignment?.assignedToUid)?.username || assignment?.assignedToUid || 'Unknown';
       const date = assignment?.timestamp instanceof Timestamp ? assignment.timestamp.toDate().toLocaleString() : '';
       
       // Win condition breakdown
@@ -2200,7 +2250,7 @@ function AppContent() {
       'Scoring Player': l.scoringPlayer,
       'Point Type': l.pointType,
       'Points Awarded': l.pointsAwarded,
-      Referee: allUsers.find(u => u.uid === l.refereeId)?.username || l.refereeId
+      Referee: assignableUsers.find(u => u.uid === l.refereeId)?.username || l.refereeId
     }));
 
     const wb = XLSX.utils.book_new();
@@ -2574,7 +2624,7 @@ function AppContent() {
                                 });
                                 return;
                               }
-                              assignMatch(m.id, user.uid);
+                              assignMatch(m.id, userProfile?.uid || user.uid);
                             }}
                             className={cn(
                               "bg-card p-5 rounded-2xl border border-border flex items-center justify-between hover:border-primary/50 transition-all group",
@@ -2626,17 +2676,17 @@ function AppContent() {
                       </div>
                       <div className="space-y-4">
                         {myAssignedMatches.filter(m => {
-                          const assignment = assignments.find(a => a.matchId === m.id.toString() && a.assignedToUid === user.uid);
+                          const assignment = assignments.find(a => a.matchId === m.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
                           return assignment; // Show all assignments
                         }).sort((a, b) => {
-                          const asA = assignments.find(as => as.matchId === a.id.toString() && as.assignedToUid === user.uid);
-                          const asB = assignments.find(as => as.matchId === b.id.toString() && as.assignedToUid === user.uid);
+                          const asA = assignments.find(as => as.matchId === a.id.toString() && as.assignedToUid === (userProfile?.uid || user.uid));
+                          const asB = assignments.find(as => as.matchId === b.id.toString() && as.assignedToUid === (userProfile?.uid || user.uid));
                           // Active ones first
                           if (asA?.status === 'submitted' && asB?.status !== 'submitted') return 1;
                           if (asA?.status !== 'submitted' && asB?.status === 'submitted') return -1;
                           return 0;
                         }).map(m => {
-                          const assignment = assignments.find(a => a.matchId === m.id.toString() && a.assignedToUid === user.uid);
+                          const assignment = assignments.find(a => a.matchId === m.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
                           const isLogged = assignment?.status === 'logged';
                           const isSubmitted = assignment?.status === 'submitted';
                           return (
@@ -3792,10 +3842,10 @@ function AppContent() {
                         <tbody className="divide-y divide-border">
                           {tournament?.matches.filter(m => m.state === 'open').map((m) => {
                             const assignment = assignments.find(a => a.matchId === m.id.toString());
-                            const assignedUser = allUsers.find(u => u.uid === assignment?.assignedToUid);
+                            const assignedUser = assignableUsers.find(u => u.uid === assignment?.assignedToUid);
                             const pendingUid = pendingAssignments[m.id.toString()];
                             const displayUser = pendingUid !== undefined 
-                              ? allUsers.find(u => u.uid === pendingUid) 
+                              ? assignableUsers.find(u => u.uid === pendingUid) 
                               : assignedUser;
                             
                             const isPending = pendingUid !== undefined;
@@ -3881,7 +3931,7 @@ function AppContent() {
                                       )}
                                     >
                                       <option value="">Unassigned</option>
-                                      {allUsers.map(u => (
+                                      {assignableUsers.map(u => (
                                         <option key={u.uid} value={u.uid}>{u.username} ({u.role})</option>
                                       ))}
                                     </select>
@@ -4552,7 +4602,7 @@ function AppContent() {
                         displayS2 = s2 > s1 ? 5 : lastP2;
                       }
 
-                      const referee = allUsers.find(u => u.uid === assignment?.assignedToUid);
+                      const referee = assignableUsers.find(u => u.uid === assignment?.assignedToUid);
                       
                       return (
                         <div key={m.id} className="bg-background p-6 rounded-2xl border border-border shadow-xl">
