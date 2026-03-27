@@ -453,8 +453,12 @@ function AppContent() {
               
               // Started Match (status: logged)
               if (a.status === 'logged' && (!prevA || prevA.status !== 'logged')) {
-                const refName = assignableUsersRef.current.find(u => u.uid === a.assignedToUid)?.username || 
-                               'A referee';
+                const ref = assignableUsersRef.current.find(u => u.uid === a.assignedToUid);
+                const isTemp = allTempRefRequestsRef.current.some(r => r.uid === a.assignedToUid && r.status === 'approved' && !r.targetUid);
+                const isRemote = allTempRefRequestsRef.current.some(r => r.targetUid === a.assignedToUid && r.status === 'approved');
+                const label = isTemp ? ' (Temp)' : isRemote ? ' (Remote)' : '';
+                const refName = (ref?.username || 'A referee') + label;
+                
                 toast.success('Match Started', {
                   description: `${refName} started match #${a.matchId}`,
                   icon: <Clock className="text-yellow-400" size={16} />,
@@ -463,8 +467,12 @@ function AppContent() {
               
               // Finished Match (status: submitted)
               if (a.status === 'submitted' && (!prevA || prevA.status !== 'submitted')) {
-                const refName = assignableUsersRef.current.find(u => u.uid === a.assignedToUid)?.username || 
-                               'A referee';
+                const ref = assignableUsersRef.current.find(u => u.uid === a.assignedToUid);
+                const isTemp = allTempRefRequestsRef.current.some(r => r.uid === a.assignedToUid && r.status === 'approved' && !r.targetUid);
+                const isRemote = allTempRefRequestsRef.current.some(r => r.targetUid === a.assignedToUid && r.status === 'approved');
+                const label = isTemp ? ' (Temp)' : isRemote ? ' (Remote)' : '';
+                const refName = (ref?.username || 'A referee') + label;
+                
                 toast.success('Match Finished', {
                   description: `${refName} completed match #${a.matchId}`,
                   icon: <CheckCircle2 className="text-yellow-400" size={16} />,
@@ -1904,6 +1912,15 @@ function AppContent() {
     assignableUsersRef.current = assignableUsers;
   }, [assignableUsers]);
 
+  const getRefereeLabel = (uid: string) => {
+    const isTemp = allTempRefRequests.some(r => r.uid === uid && r.status === 'approved' && !r.targetUid);
+    const isRemote = allTempRefRequests.some(r => r.targetUid === uid && r.status === 'approved');
+    
+    if (isTemp) return <span className="text-[8px] px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded font-black uppercase tracking-widest ml-1.5">Temp</span>;
+    if (isRemote) return <span className="text-[8px] px-1.5 py-0.5 bg-blue-500/10 text-blue-500 rounded font-black uppercase tracking-widest ml-1.5">Remote</span>;
+    return null;
+  };
+
   const myAssignedMatches = useMemo(() => {
     if (!tournament || !user) return [];
     const myIds = assignments.filter(a => a.assignedToUid === (userProfile?.uid || user.uid)).map(a => a.matchId);
@@ -2171,7 +2188,11 @@ function AppContent() {
       }
 
       const winner = displayS1 > displayS2 ? getPlayerName(m.player1_id) : displayS2 > displayS1 ? getPlayerName(m.player2_id) : 'Draw';
-      const referee = assignableUsers.find(u => u.uid === assignment?.assignedToUid)?.username || assignment?.assignedToUid || 'Unknown';
+      const ref = assignableUsers.find(u => u.uid === assignment?.assignedToUid);
+      const isTemp = allTempRefRequests.some(r => r.uid === assignment?.assignedToUid && r.status === 'approved' && !r.targetUid);
+      const isRemote = allTempRefRequests.some(r => r.targetUid === assignment?.assignedToUid && r.status === 'approved');
+      const label = isTemp ? ' (Temp)' : isRemote ? ' (Remote)' : '';
+      const referee = (ref?.username || assignment?.assignedToUid || 'Unknown') + label;
       const date = assignment?.timestamp instanceof Timestamp ? assignment.timestamp.toDate().toLocaleString() : '';
       
       // Win condition breakdown
@@ -2250,7 +2271,9 @@ function AppContent() {
       'Scoring Player': l.scoringPlayer,
       'Point Type': l.pointType,
       'Points Awarded': l.pointsAwarded,
-      Referee: assignableUsers.find(u => u.uid === l.refereeId)?.username || l.refereeId
+      Referee: (assignableUsers.find(u => u.uid === l.refereeId)?.username || l.refereeId) + 
+               (allTempRefRequests.some(r => r.uid === l.refereeId && r.status === 'approved' && !r.targetUid) ? ' (Temp)' : 
+                allTempRefRequests.some(r => r.targetUid === l.refereeId && r.status === 'approved') ? ' (Remote)' : '')
     }));
 
     const wb = XLSX.utils.book_new();
@@ -2456,10 +2479,11 @@ function AppContent() {
                 <div className="flex items-center gap-1 md:gap-2 mt-0.5">
                   <span className="text-[7px] uppercase tracking-widest text-muted-foreground font-bold">Active Profile:</span>
                   <span className={cn(
-                    "text-[8px] sm:text-[10px] md:text-xs uppercase tracking-widest text-yellow-400 font-black truncate max-w-[60px] sm:max-w-[80px] md:max-w-none",
+                    "text-[8px] sm:text-[10px] md:text-xs uppercase tracking-widest text-yellow-400 font-black truncate max-w-[60px] sm:max-w-[80px] md:max-w-none flex items-center gap-1",
                     refTab === 'SCORER' && "text-[7px] sm:text-[8px]"
                   )}>
                     {userProfile?.username || 'User'}
+                    {getRefereeLabel(userProfile?.uid || user.uid)}
                   </span>
                 </div>
               </div>
@@ -2604,59 +2628,6 @@ function AppContent() {
                     </div>
                   </div>
 
-                  {/* Available Matches - Moved here */}
-                  {availableMatches.length > 0 && (
-                    <section className="bg-card/50 p-6 rounded-[32px] border border-border/50">
-                      <div className="flex items-center gap-3 mb-6 px-2">
-                        <div className="p-2 bg-primary/20 rounded-lg">
-                          <Hand className="text-yellow-400" size={20} />
-                        </div>
-                        <h3 className="text-xl font-black text-white uppercase tracking-tight">Available to Grab</h3>
-                      </div>
-                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                        {availableMatches.map(m => (
-                          <button 
-                            key={m.id}
-                            onClick={() => {
-                              if (tournament?.status === 'completed') {
-                                toast.error('Tournament Completed', { 
-                                  description: 'You cannot grab matches from a completed tournament.' 
-                                });
-                                return;
-                              }
-                              assignMatch(m.id, userProfile?.uid || user.uid);
-                            }}
-                            className={cn(
-                              "bg-card p-5 rounded-2xl border border-border flex items-center justify-between hover:border-primary/50 transition-all group",
-                              tournament?.status === 'completed' && "opacity-50 cursor-not-allowed grayscale"
-                            )}
-                          >
-                            <div className="flex items-center gap-4">
-                              <div className="w-10 h-10 bg-background rounded-xl flex items-center justify-center border border-border group-hover:bg-primary/10 group-hover:border-primary/50 transition-all">
-                                <Sword size={18} className="text-muted-foreground group-hover:text-yellow-400" />
-                              </div>
-                              <div className="text-left">
-                                <p className="text-sm font-black text-white uppercase truncate max-w-[150px]">{getPlayerName(m.player1_id)} vs {getPlayerName(m.player2_id)}</p>
-                                <div className="flex items-center gap-2 mt-0.5">
-                                  <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">#{m.id}</p>
-                                  <span className={cn(
-                                    "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
-                                    m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
-                                  )}>
-                                    {getMatchStageName(m)}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                            <div className="bg-background px-4 py-2 rounded-xl text-[10px] font-black text-muted-foreground group-hover:bg-primary group-hover:text-white transition-all uppercase tracking-widest">
-                              Grab
-                            </div>
-                          </button>
-                        ))}
-                      </div>
-                    </section>
-                  )}
-
                   <div className="space-y-8">
                     {/* My Assignments */}
                     <section>
@@ -2785,6 +2756,59 @@ function AppContent() {
                         )}
                       </div>
                     </section>
+
+                    {/* Available Matches - Moved here */}
+                    {availableMatches.length > 0 && (
+                      <section className="bg-card/50 p-6 rounded-[32px] border border-border/50">
+                        <div className="flex items-center gap-3 mb-6 px-2">
+                          <div className="p-2 bg-primary/20 rounded-lg">
+                            <Hand className="text-yellow-400" size={20} />
+                          </div>
+                          <h3 className="text-xl font-black text-white uppercase tracking-tight">Available to Grab</h3>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                          {availableMatches.map(m => (
+                            <button 
+                              key={m.id}
+                              onClick={() => {
+                                if (tournament?.status === 'completed') {
+                                  toast.error('Tournament Completed', { 
+                                    description: 'You cannot grab matches from a completed tournament.' 
+                                  });
+                                  return;
+                                }
+                                assignMatch(m.id, userProfile?.uid || user.uid);
+                              }}
+                              className={cn(
+                                "bg-card p-5 rounded-2xl border border-border flex items-center justify-between hover:border-primary/50 transition-all group",
+                                tournament?.status === 'completed' && "opacity-50 cursor-not-allowed grayscale"
+                              )}
+                            >
+                              <div className="flex items-center gap-4">
+                                <div className="w-10 h-10 bg-background rounded-xl flex items-center justify-center border border-border group-hover:bg-primary/10 group-hover:border-primary/50 transition-all">
+                                  <Sword size={18} className="text-muted-foreground group-hover:text-yellow-400" />
+                                </div>
+                                <div className="text-left">
+                                  <p className="text-sm font-black text-white uppercase truncate max-w-[150px]">{getPlayerName(m.player1_id)} vs {getPlayerName(m.player2_id)}</p>
+                                  <div className="flex items-center gap-2 mt-0.5">
+                                    <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">#{m.id}</p>
+                                    <span className={cn(
+                                      "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
+                                      m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
+                                    )}>
+                                      {getMatchStageName(m)}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                              <div className="bg-background px-4 py-2 rounded-xl text-[10px] font-black text-muted-foreground group-hover:bg-primary group-hover:text-white transition-all uppercase tracking-widest">
+                                Grab
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </section>
+                    )}
 
                     {/* Recent Matches - Removed as per request */}
                   </div>
@@ -3272,9 +3296,10 @@ function AppContent() {
                     <h3 className="text-lg font-bold text-white">Active Referees</h3>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    {allUsers.filter(u => u.role === 'referee' || u.permissions?.can_ref_matches).map(u => (
+                    {assignableUsers.filter(u => u.role === 'referee' || u.role === 'temp_ref' || u.permissions?.can_ref_matches).map(u => (
                       <div key={u.uid} className="bg-background border border-border px-3 py-1.5 rounded-lg text-xs font-bold text-muted-foreground flex items-center gap-2">
                         {u.username}
+                        {getRefereeLabel(u.uid)}
                         {(userProfile?.role === 'admin' || userProfile?.permissions?.can_manage_users) && (
                           <button 
                             onClick={() => {
@@ -3911,6 +3936,7 @@ function AppContent() {
                                       )}>
                                         <User size={14} className="text-yellow-400" />
                                         <span className="text-sm font-bold text-yellow-300">{displayUser.username}</span>
+                                        {getRefereeLabel(displayUser.uid)}
                                       </div>
                                     ) : (
                                       <span className="text-sm text-muted-foreground italic">None</span>
@@ -4631,7 +4657,10 @@ function AppContent() {
                               <div className="w-6 h-6 bg-card rounded-full flex items-center justify-center border border-border">
                                 <User size={12} className="text-muted-foreground" />
                               </div>
-                              <span className="text-[10px] font-bold text-muted-foreground">{referee?.username || 'Unknown Ref'}</span>
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[10px] font-bold text-muted-foreground">{referee?.username || 'Unknown Ref'}</span>
+                                {getRefereeLabel(assignment?.assignedToUid || '')}
+                              </div>
                             </div>
                             <div className="flex items-center gap-3">
                               <button 
