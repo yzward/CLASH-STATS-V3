@@ -208,8 +208,19 @@ function AppContent() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isTempRefLogin, setIsTempRefLogin] = useState(false);
+  const isTempRefLoginRef = useRef(isTempRefLogin);
+  const autoLoginAttempted = useRef(false);
+  const loginTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    isTempRefLoginRef.current = isTempRefLogin;
+  }, [isTempRefLogin]);
   const [tempRefName, setTempRefName] = useState('');
   const [tempRefRequest, setTempRefRequest] = useState<any>(null);
+  const tempRefRequestRef = useRef<any>(null);
+  useEffect(() => {
+    tempRefRequestRef.current = tempRefRequest;
+  }, [tempRefRequest]);
   const [allTempRefRequests, setAllTempRefRequests] = useState<any[]>([]);
   const [isFinishing, setIsFinishing] = useState(false);
   const [matchFeedback, setMatchFeedback] = useState('');
@@ -507,27 +518,84 @@ function AppContent() {
     };
   }, [isAuthReady, user, userProfile]);
 
-  const handleDiscordLogin = async () => {
+  const handleDiscordLogin = async (isRequest: boolean = false) => {
     setIsLoggingIn(true);
     setAuthError(null);
+    
+    if (loginTimeoutRef.current) clearTimeout(loginTimeoutRef.current);
+    
+    // Set a 2-minute timeout to reset loading state if login takes too long
+    loginTimeoutRef.current = setTimeout(() => {
+      // Don't timeout if we are waiting for a temp ref approval
+      if (tempRefRequestRef.current && tempRefRequestRef.current.status === 'pending') {
+        return;
+      }
+      
+      setIsLoggingIn(false);
+      setAuthError("Login timed out. Refreshing page...");
+      // If it timed out, clear the auto-login preference to avoid looping on next refresh
+      localStorage.removeItem('clash_last_login');
+      
+      // Refresh the page after a short delay to clear any stuck state
+      setTimeout(() => {
+        window.location.reload();
+      }, 2000);
+    }, 120000);
+
     try {
       const response = await fetch("/api/auth/discord/url");
       const { url } = await response.json();
-      window.open(url, "discord_auth", "width=600,height=800");
+      const authWindow = window.open(url, "discord_auth", "width=600,height=800");
+      
+      if (!authWindow) {
+        setIsLoggingIn(false);
+        setAuthError("Popup blocked. Please allow popups for this site.");
+        if (loginTimeoutRef.current) {
+          clearTimeout(loginTimeoutRef.current);
+          loginTimeoutRef.current = null;
+        }
+      }
     } catch (error: any) {
       setAuthError("Failed to start Discord login: " + error.message);
       setIsLoggingIn(false);
+      if (loginTimeoutRef.current) {
+        clearTimeout(loginTimeoutRef.current);
+        loginTimeoutRef.current = null;
+      }
     }
   };
 
   useEffect(() => {
     const handleMessage = async (event: MessageEvent) => {
+      if (event.data?.type === 'OAUTH_AUTH_SUCCESS' || event.data?.type === 'OAUTH_AUTH_ERROR') {
+        if (loginTimeoutRef.current) {
+          clearTimeout(loginTimeoutRef.current);
+          loginTimeoutRef.current = null;
+        }
+      }
+
       if (event.data?.type === 'OAUTH_AUTH_SUCCESS') {
         const discordUser = event.data.user;
         const email = `discord_${discordUser.id}@discord.local`;
         const password = `discord_${discordUser.id}_secure_pass`; // In a real app, this should be more secure
 
         try {
+          if (isTempRefLoginRef.current) {
+            // This is a Temporary Referee Request via Discord
+            const result = await signInAnonymously(auth);
+            await setDoc(doc(db, 'temp_ref_requests', result.user.uid), {
+              id: result.user.uid,
+              name: discordUser.username,
+              uid: result.user.uid,
+              status: 'pending',
+              createdAt: serverTimestamp(),
+              discordId: discordUser.id,
+              avatar: discordUser.avatar ? `https://cdn.discordapp.com/avatars/${discordUser.id}/${discordUser.avatar}.png` : undefined
+            });
+            toast.success("Temporary access request sent via Discord! Please wait for admin approval.");
+            return;
+          }
+
           let userCredential;
           try {
             userCredential = await signInWithEmailAndPassword(auth, email, password);
@@ -562,6 +630,7 @@ function AppContent() {
             await setDoc(doc(db, 'users', user.uid), updatedProfile);
             setUserProfile(updatedProfile);
           }
+          localStorage.setItem('clash_last_login', 'discord');
           setUser(user);
         } catch (error: any) {
           setAuthError("Discord Sign-In failed: " + error.message);
@@ -577,6 +646,18 @@ function AppContent() {
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
   }, []);
+
+  // Discord Auto-Login
+  useEffect(() => {
+    const lastLogin = localStorage.getItem('clash_last_login');
+    if (lastLogin === 'discord' && !user && !isLoggingIn && !autoLoginAttempted.current) {
+      autoLoginAttempted.current = true;
+      // Small delay to ensure everything is ready
+      setTimeout(() => {
+        handleDiscordLogin();
+      }, 1000);
+    }
+  }, [user, isLoggingIn]);
 
   // Sync Error Notification for Admins
   useEffect(() => {
@@ -595,6 +676,17 @@ function AppContent() {
     e.preventDefault();
     setIsLoggingIn(true);
     setAuthError(null);
+
+    if (loginTimeoutRef.current) clearTimeout(loginTimeoutRef.current);
+    
+    // Set a timeout for manual login too
+    loginTimeoutRef.current = setTimeout(() => {
+      if (tempRefRequestRef.current && tempRefRequestRef.current.status === 'pending') {
+        return;
+      }
+      setIsLoggingIn(false);
+      setAuthError("Login timed out. Please try again.");
+    }, 60000);
     
     try {
       if (isTempRefLogin) {
@@ -602,6 +694,15 @@ function AppContent() {
           throw new Error("Please enter your name.");
         }
         
+        // Sign in anonymously FIRST so we have permissions to query users
+        let result;
+        try {
+          result = await signInAnonymously(auth);
+        } catch (anonErr: any) {
+          console.error("Anonymous sign-in failed:", anonErr);
+          throw new Error("Failed to initialize temporary session. Please try again or contact support.");
+        }
+
         // Check if name matches an existing user
         const usersRef = collection(db, 'users');
         const qExisting = query(usersRef, where('username', '==', tempRefName.trim()));
@@ -611,7 +712,6 @@ function AppContent() {
           targetUid = existingSnap.docs[0].id;
         }
 
-        const result = await signInAnonymously(auth);
         await setDoc(doc(db, 'temp_ref_requests', result.user.uid), {
           id: result.user.uid,
           name: tempRefName.trim(),
@@ -629,7 +729,9 @@ function AppContent() {
         }
       } else {
         // Pseudo-email for Firebase Auth
-        const email = `${username.toLowerCase()}@clash.local`;
+        const cleanUsername = username.trim().toLowerCase();
+        const email = `${cleanUsername}@clash.local`;
+        localStorage.setItem('clash_last_login', 'password');
         await signInWithEmailAndPassword(auth, email, password);
       }
     } catch (error: any) {
@@ -641,8 +743,9 @@ function AppContent() {
       }
 
       // Bootstrap logic for default admin
-      const email = `${username.toLowerCase()}@clash.local`;
-      const isDefaultAdmin = username === 'Drawzy' && password === 'Cla5h4496';
+      const cleanUsername = username.trim().toLowerCase();
+      const email = `${cleanUsername}@clash.local`;
+      const isDefaultAdmin = cleanUsername === 'drawzy' && password === 'Cla5h4496';
       const isNotFoundError = error.code === 'auth/user-not-found' || error.code === 'auth/invalid-credential';
 
       if (isDefaultAdmin && isNotFoundError) {
@@ -658,7 +761,7 @@ function AppContent() {
           setUserProfile(profile);
         } catch (createErr: any) {
           if (createErr.code === 'auth/email-already-in-use') {
-            setAuthError("The default admin account exists but the password provided in the code doesn't match the existing account. Please use Google Sign-In or contact support.");
+            setAuthError("The default admin account exists but the password provided doesn't match. Please use Google Sign-In or contact support.");
           } else {
             setAuthError("Bootstrap failed: " + createErr.message);
           }
@@ -672,10 +775,15 @@ function AppContent() {
       }
     } finally {
       setIsLoggingIn(false);
+      if (loginTimeoutRef.current) {
+        clearTimeout(loginTimeoutRef.current);
+        loginTimeoutRef.current = null;
+      }
     }
   };
 
   const handleLogout = async () => {
+    localStorage.removeItem('clash_last_login');
     await signOut(auth);
   };
 
@@ -2229,12 +2337,12 @@ function AppContent() {
 
                 <button 
                   type="button"
-                  onClick={handleDiscordLogin}
+                  onClick={() => handleDiscordLogin(isTempRefLogin)}
                   disabled={isLoggingIn}
                   className="bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white px-8 py-4 rounded-xl font-bold transition-all w-full flex items-center justify-center gap-3"
                 >
                   <MessageSquare size={20} className="text-white" />
-                  Sign in with Discord
+                  {localStorage.getItem('clash_last_login') === 'discord' && !user && !isTempRefLogin ? "Continue with Discord" : "Sign in with Discord"}
                 </button>
               </>
             )}
@@ -4142,9 +4250,20 @@ function AppContent() {
                           </thead>
                           <tbody className="divide-y divide-border">
                             {allTempRefRequests.map(request => (
-                              <tr key={request.id} className="hover:bg-card/30 transition-colors">
+                              <tr 
+                                key={request.id} 
+                                className={cn(
+                                  "hover:bg-card/30 transition-colors relative",
+                                  request.status === 'pending' && "bg-yellow-500/[0.03] border-l-2 border-yellow-500/50"
+                                )}
+                              >
                                 <td className="px-8 py-6">
-                                  <span className="text-sm font-black text-white uppercase">{request.name}</span>
+                                  <div className="flex items-center gap-2">
+                                    {request.status === 'pending' && (
+                                      <span className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse shadow-[0_0_8px_rgba(250,204,21,0.5)]" />
+                                    )}
+                                    <span className="text-sm font-black text-white uppercase">{request.name}</span>
+                                  </div>
                                 </td>
                                 <td className="px-8 py-6">
                                   <span className={cn(
