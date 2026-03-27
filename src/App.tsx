@@ -699,8 +699,11 @@ function AppContent() {
         try {
           result = await signInAnonymously(auth);
         } catch (anonErr: any) {
-          console.error("Anonymous sign-in failed:", anonErr);
-          throw new Error("Failed to initialize temporary session. Please try again or contact support.");
+          console.error("Anonymous sign-in failed:", anonErr.code, anonErr.message);
+          if (anonErr.code === 'auth/operation-not-allowed') {
+            throw new Error("Temporary sessions are not enabled. Please enable 'Anonymous' authentication in your Firebase Console.");
+          }
+          throw new Error(`Failed to initialize temporary session: ${anonErr.message}`);
         }
 
         // Check if name matches an existing user
