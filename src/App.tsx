@@ -53,6 +53,7 @@ import {
   onAuthStateChanged,
   signInWithPopup,
   GoogleAuthProvider,
+  signInAnonymously,
   doc,
   getDoc,
   collection,
@@ -124,7 +125,7 @@ function AppContent() {
   };
 
   const [viewMode, setViewMode] = useState<ViewMode>('REF');
-  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'TOURNAMENTS' | 'STANDINGS'>('ASSIGNMENTS');
+  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'TOURNAMENTS' | 'STANDINGS' | 'TEMP_REFS'>('ASSIGNMENTS');
   const [tournamentId, setTournamentId] = useState('');
   const [communityId, setCommunityId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -206,6 +207,10 @@ function AppContent() {
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isTempRefLogin, setIsTempRefLogin] = useState(false);
+  const [tempRefName, setTempRefName] = useState('');
+  const [tempRefRequest, setTempRefRequest] = useState<any>(null);
+  const [allTempRefRequests, setAllTempRefRequests] = useState<any[]>([]);
   const [isFinishing, setIsFinishing] = useState(false);
   const [matchFeedback, setMatchFeedback] = useState('');
   const [pendingAssignments, setPendingAssignments] = useState<Record<string, string>>({});
@@ -279,15 +284,18 @@ function AppContent() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
-        try {
-          const userDoc = await getDoc(doc(db, 'users', currentUser.uid));
-          if (userDoc.exists()) {
-            let profile = userDoc.data() as UserProfile;
+        setUser(currentUser);
+        // Listen to user profile in real-time
+        const userDocRef = doc(db, 'users', currentUser.uid);
+        const unsubProfile = onSnapshot(userDocRef, async (docSnap) => {
+          if (docSnap.exists()) {
+            let profile = docSnap.data() as UserProfile;
             
             // Auto-upgrade armanialofa@gmail.com to admin if not already
             if (currentUser.email === 'armanialofa@gmail.com' && profile.role !== 'admin') {
-              profile.role = 'admin';
               await updateDoc(doc(db, 'users', currentUser.uid), { role: 'admin' });
+              // Don't set state yet, next snapshot will have the admin role
+              return;
             }
 
             // Fetch permissions if not explicitly set on user profile
@@ -295,6 +303,8 @@ function AppContent() {
               if (profile.role === 'admin') {
                 profile.permissions = { can_manage_users: true, can_assign_matches: true, can_view_logs: true, can_ref_matches: true };
               } else if (profile.role === 'referee') {
+                profile.permissions = { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true };
+              } else if (profile.role === 'temp_ref') {
                 profile.permissions = { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true };
               } else {
                 const roleDoc = await getDocs(query(collection(db, 'custom_roles'), where('name', '==', profile.role)));
@@ -304,25 +314,67 @@ function AppContent() {
                 }
               }
             }
-            
             setUserProfile(profile);
+          } else {
+            setUserProfile(null);
           }
-        } catch (error) {
-          console.error("Error fetching user profile:", error);
-        }
-        setUser(currentUser);
+          setIsAuthReady(true);
+        }, (err) => {
+          console.error("Error fetching user profile:", err);
+          setIsAuthReady(true);
+        });
+        
+        // Listen to temp ref request if no profile exists
+        const q = query(collection(db, 'temp_ref_requests'), where('uid', '==', currentUser.uid));
+        const unsubRequest = onSnapshot(q, async (snapshot) => {
+          if (!snapshot.empty) {
+            const requestData = snapshot.docs[0].data();
+            setTempRefRequest(requestData);
+
+            // If approved and has a targetUid (Remote Sign-in), load that profile
+            if (requestData.status === 'approved' && requestData.targetUid) {
+              const targetDoc = await getDoc(doc(db, 'users', requestData.targetUid));
+              if (targetDoc.exists()) {
+                setUserProfile(targetDoc.data() as UserProfile);
+              }
+            }
+          } else {
+            setTempRefRequest(null);
+          }
+        }, (err) => {
+          console.error("Error fetching temp ref request:", err);
+        });
+
+        return () => {
+          unsubProfile();
+          unsubRequest();
+        };
       } else {
         setUser(null);
         setUserProfile(null);
+        setTempRefRequest(null);
+        setIsAuthReady(true);
       }
-      setIsAuthReady(true);
     });
     return () => unsubscribe();
   }, []);
 
+  // Admin: Listen to all temp ref requests
+  useEffect(() => {
+    if (user && userProfile?.role === 'admin') {
+      const q = query(collection(db, 'temp_ref_requests'), orderBy('createdAt', 'desc'));
+      const unsubscribe = onSnapshot(q, (snapshot) => {
+        setAllTempRefRequests(snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() })));
+      }, (err) => {
+        handleFirestoreError(err, OperationType.LIST, 'temp_ref_requests');
+      });
+      return () => unsubscribe();
+    }
+  }, [user, userProfile]);
+
   // Firestore subscriptions
   useEffect(() => {
-    if (!db || !isAuthReady || !user) return;
+    if (!db || !isAuthReady || !user || !userProfile) return;
 
     // Match Logs
     const logsUnsubscribe = onSnapshot(
@@ -453,7 +505,7 @@ function AppContent() {
       tournamentsUnsubscribe();
       statsUnsubscribe();
     };
-  }, [isAuthReady, user]);
+  }, [isAuthReady, user, userProfile]);
 
   const handleDiscordLogin = async () => {
     setIsLoggingIn(true);
@@ -544,15 +596,52 @@ function AppContent() {
     setIsLoggingIn(true);
     setAuthError(null);
     
-    // Pseudo-email for Firebase Auth
-    const email = `${username.toLowerCase()}@clash.local`;
-    
     try {
-      await signInWithEmailAndPassword(auth, email, password);
+      if (isTempRefLogin) {
+        if (!tempRefName.trim()) {
+          throw new Error("Please enter your name.");
+        }
+        
+        // Check if name matches an existing user
+        const usersRef = collection(db, 'users');
+        const qExisting = query(usersRef, where('username', '==', tempRefName.trim()));
+        const existingSnap = await getDocs(qExisting);
+        let targetUid = null;
+        if (!existingSnap.empty) {
+          targetUid = existingSnap.docs[0].id;
+        }
+
+        const result = await signInAnonymously(auth);
+        await setDoc(doc(db, 'temp_ref_requests', result.user.uid), {
+          id: result.user.uid,
+          name: tempRefName.trim(),
+          uid: result.user.uid,
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          isRemoteSignIn: !existingSnap.empty,
+          targetUid: targetUid
+        });
+        
+        if (targetUid) {
+          toast.success("Remote sign-in request sent! Please wait for admin approval.");
+        } else {
+          toast.success("Temporary access request sent! Please wait for admin approval.");
+        }
+      } else {
+        // Pseudo-email for Firebase Auth
+        const email = `${username.toLowerCase()}@clash.local`;
+        await signInWithEmailAndPassword(auth, email, password);
+      }
     } catch (error: any) {
       console.error("Login error:", error.code, error.message);
+      
+      if (isTempRefLogin) {
+        setAuthError(error.message);
+        return;
+      }
+
       // Bootstrap logic for default admin
-      // Handle both 'user-not-found' and 'invalid-credential' (common in newer Firebase versions)
+      const email = `${username.toLowerCase()}@clash.local`;
       const isDefaultAdmin = username === 'Drawzy' && password === 'Cla5h4496';
       const isNotFoundError = error.code === 'auth/user-not-found' || error.code === 'auth/invalid-credential';
 
@@ -575,7 +664,6 @@ function AppContent() {
           }
         }
       } else {
-        // Provide a more descriptive error for invalid-credential
         if (error.code === 'auth/invalid-credential') {
           setAuthError("Invalid username or password. If you are an admin, try Google Sign-In.");
         } else {
@@ -858,6 +946,48 @@ function AppContent() {
     );
   }, [tournament, wpPlayers]);
 
+  const handleApproveTempRef = async (request: any) => {
+    try {
+      // 1. Update request status
+      await updateDoc(doc(db, 'temp_ref_requests', request.id), {
+        status: 'approved'
+      });
+
+      // 2. Create user profile ONLY if it's not a remote sign-in
+      if (!request.targetUid) {
+        await setDoc(doc(db, 'users', request.uid), {
+          uid: request.uid,
+          username: request.name,
+          role: 'temp_ref',
+          permissions: {
+            can_manage_users: false,
+            can_assign_matches: false,
+            can_view_logs: false,
+            can_ref_matches: true
+          },
+          createdAt: serverTimestamp()
+        });
+      }
+
+      toast.success(request.targetUid ? `Approved remote sign-in for ${request.name}` : `Approved ${request.name} as temporary referee`);
+    } catch (error: any) {
+      console.error('Approve Temp Ref Error:', error);
+      toast.error('Failed to approve request');
+    }
+  };
+
+  const handleDenyTempRef = async (request: any) => {
+    try {
+      await updateDoc(doc(db, 'temp_ref_requests', request.id), {
+        status: 'denied'
+      });
+      toast.success(`Denied request from ${request.name}`);
+    } catch (error: any) {
+      console.error('Deny Temp Ref Error:', error);
+      toast.error('Failed to deny request');
+    }
+  };
+
   const handleCreateTournament = async () => {
     if (!newTournamentName.trim()) {
       toast.error('Please enter a tournament name');
@@ -1128,7 +1258,7 @@ function AppContent() {
   // Auto-exit Scorer if assignment is removed
   useEffect(() => {
     if (currentMatch && user && assignments.length > 0) {
-      const isAssigned = assignments.some(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === user.uid);
+      const isAssigned = assignments.some(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
       if (!isAssigned) {
         setCurrentMatch(null);
         toast.error("Match Assignment Removed", {
@@ -1349,7 +1479,7 @@ function AppContent() {
 
   const handleStartMatch = async (match: Match) => {
     if (!user) return;
-    const assignment = assignments.find(a => a.matchId === match.id.toString() && a.assignedToUid === user.uid);
+    const assignment = assignments.find(a => a.matchId === match.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
     if (assignment?.id) {
       try {
         await updateDoc(doc(db, 'match_assignments', assignment.id), {
@@ -1504,7 +1634,7 @@ function AppContent() {
       pointType: type,
       scoringPlayer: player,
       pointsAwarded: pts,
-      refereeId: user.uid,
+      refereeId: userProfile?.uid || user.uid,
     };
 
     try {
@@ -1615,7 +1745,7 @@ function AppContent() {
 
   const myAssignedMatches = useMemo(() => {
     if (!tournament || !user) return [];
-    const myIds = assignments.filter(a => a.assignedToUid === user.uid).map(a => a.matchId);
+    const myIds = assignments.filter(a => a.assignedToUid === (userProfile?.uid || user.uid)).map(a => a.matchId);
     return tournament.matches.filter(m => myIds.includes(m.id.toString()));
   }, [tournament, assignments, user]);
 
@@ -1984,6 +2114,31 @@ function AppContent() {
     );
   }
 
+  if (user && !userProfile && tempRefRequest) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center p-4">
+        <div className="bg-card p-8 rounded-3xl border border-border max-w-md w-full shadow-2xl text-center">
+          <Clock className="w-16 h-16 text-primary mx-auto mb-6 animate-pulse" />
+          <h1 className="text-2xl font-black text-white mb-4">REQUEST PENDING</h1>
+          <p className="text-muted-foreground mb-8">
+            Hi {tempRefRequest.name}, your request for temporary referee access has been sent to the admins. 
+            Please wait for approval.
+          </p>
+          <div className="p-4 bg-primary/10 rounded-xl border border-primary/20 text-primary text-sm font-bold mb-8">
+            Status: {tempRefRequest.status.toUpperCase()}
+          </div>
+          <button 
+            onClick={handleLogout}
+            className="text-muted-foreground hover:text-white transition-colors text-sm font-bold flex items-center justify-center gap-2 mx-auto"
+          >
+            <LogOut size={16} />
+            Cancel Request & Logout
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (!user) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center p-4">
@@ -1995,28 +2150,57 @@ function AppContent() {
           <p className="text-muted-foreground text-center mb-10 text-sm">Tournament Manager</p>
           
           <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Username</label>
+            <div className="flex items-center gap-2 mb-6 bg-primary/10 p-3 rounded-xl border border-primary/20">
               <input 
-                type="text" 
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
-                placeholder="Enter username"
-                required
+                type="checkbox" 
+                id="temp-ref"
+                checked={isTempRefLogin}
+                onChange={(e) => setIsTempRefLogin(e.target.checked)}
+                className="w-4 h-4 rounded border-border text-primary focus:ring-primary bg-background"
               />
+              <label htmlFor="temp-ref" className="text-xs font-bold text-primary uppercase tracking-wider cursor-pointer">
+                Temporary Referee Access
+              </label>
             </div>
-            <div>
-              <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Password</label>
-              <input 
-                type="password" 
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
-                placeholder="Enter password"
-                required
-              />
-            </div>
+
+            {isTempRefLogin ? (
+              <div>
+                <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Your Name</label>
+                <input 
+                  type="text" 
+                  value={tempRefName}
+                  onChange={(e) => setTempRefName(e.target.value)}
+                  className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                  placeholder="Enter your full name"
+                  required
+                />
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Username</label>
+                  <input 
+                    type="text" 
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                    placeholder="Enter username"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Password</label>
+                  <input 
+                    type="password" 
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                    placeholder="Enter password"
+                    required
+                  />
+                </div>
+              </>
+            )}
             {authError && (
               <div className="p-3 bg-red-500/10 border border-red-500/20 rounded-xl flex items-center gap-2 text-red-500 text-xs">
                 <AlertCircle size={14} />
@@ -2029,27 +2213,31 @@ function AppContent() {
               className="bg-primary hover:bg-accent disabled:opacity-50 text-white px-8 py-4 rounded-xl font-bold transition-all w-full flex items-center justify-center gap-3 shadow-lg shadow-primary/20"
             >
               {isLoggingIn ? <RefreshCw className="animate-spin" size={20} /> : <LogIn size={20} />}
-              Sign In
+              {isTempRefLogin ? "Request Access" : "Sign In"}
             </button>
             
-            <div className="relative my-8">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-border"></div>
-              </div>
-              <div className="relative flex justify-center text-xs uppercase">
-                <span className="bg-card px-2 text-muted-foreground">Or continue with</span>
-              </div>
-            </div>
+            {!isTempRefLogin && (
+              <>
+                <div className="relative my-8">
+                  <div className="absolute inset-0 flex items-center">
+                    <div className="w-full border-t border-border"></div>
+                  </div>
+                  <div className="relative flex justify-center text-xs uppercase">
+                    <span className="bg-card px-2 text-muted-foreground">Or continue with</span>
+                  </div>
+                </div>
 
-            <button 
-              type="button"
-              onClick={handleDiscordLogin}
-              disabled={isLoggingIn}
-              className="bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white px-8 py-4 rounded-xl font-bold transition-all w-full flex items-center justify-center gap-3"
-            >
-              <MessageSquare size={20} className="text-white" />
-              Sign in with Discord
-            </button>
+                <button 
+                  type="button"
+                  onClick={handleDiscordLogin}
+                  disabled={isLoggingIn}
+                  className="bg-[#5865F2] hover:bg-[#4752C4] disabled:opacity-50 text-white px-8 py-4 rounded-xl font-bold transition-all w-full flex items-center justify-center gap-3"
+                >
+                  <MessageSquare size={20} className="text-white" />
+                  Sign in with Discord
+                </button>
+              </>
+            )}
           </form>
         </div>
       </div>
@@ -2320,7 +2508,7 @@ function AppContent() {
                         </div>
                         <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-widest">
                           {myAssignedMatches.filter(m => {
-                            const a = assignments.find(as => as.matchId === m.id.toString() && as.assignedToUid === user.uid);
+                            const a = assignments.find(as => as.matchId === m.id.toString() && as.assignedToUid === (userProfile?.uid || user.uid));
                             return a?.status !== 'submitted';
                           }).length} Active
                         </span>
@@ -3153,6 +3341,20 @@ function AppContent() {
                     Users & Roles
                   </button>
                 )}
+                {userProfile?.role === 'admin' && (
+                  <button 
+                    onClick={() => setOpsTab('TEMP_REFS')}
+                    className={cn(
+                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      opsTab === 'TEMP_REFS' 
+                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
+                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                    )}
+                  >
+                    <UserPlus size={18} />
+                    Temp Refs
+                  </button>
+                )}
               </div>
 
               {opsTab === 'TOURNAMENTS' && (
@@ -3913,6 +4115,95 @@ function AppContent() {
                                 </tr>
                               ));
                             })()
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              ) : opsTab === 'TEMP_REFS' ? (
+                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                    <div className="p-6 border-b border-border flex justify-between items-center">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 bg-primary/20 rounded-lg">
+                          <UserPlus className="text-yellow-400" size={24} />
+                        </div>
+                        <h3 className="text-xl font-black text-white uppercase tracking-tight">Temporary Referee Requests</h3>
+                      </div>
+                      <div className="text-[10px] bg-background border border-border px-3 py-1 rounded-full font-bold text-muted-foreground uppercase tracking-widest">
+                        {allTempRefRequests.filter(r => r.status === 'pending').length} PENDING
+                      </div>
+                    </div>
+                    
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="border-b border-border bg-muted/30">
+                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Name</th>
+                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Type</th>
+                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Requested At</th>
+                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Status</th>
+                            <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest text-right">Actions</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {allTempRefRequests.map(request => (
+                            <tr key={request.id} className="hover:bg-card/30 transition-colors">
+                              <td className="px-8 py-6">
+                                <span className="text-sm font-black text-white uppercase">{request.name}</span>
+                              </td>
+                              <td className="px-8 py-6">
+                                <span className={cn(
+                                  "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
+                                  request.isRemoteSignIn ? "bg-blue-500/10 text-blue-400" : "bg-purple-500/10 text-purple-400"
+                                )}>
+                                  {request.isRemoteSignIn ? `Remote: ${request.name}` : 'New Temp Ref'}
+                                </span>
+                              </td>
+                              <td className="px-8 py-6">
+                                <span className="text-xs font-mono text-muted-foreground">
+                                  {request.createdAt instanceof Timestamp ? request.createdAt.toDate().toLocaleString() : 'N/A'}
+                                </span>
+                              </td>
+                              <td className="px-8 py-6">
+                                <span className={cn(
+                                  "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
+                                  request.status === 'pending' ? "bg-yellow-500/10 text-yellow-400" :
+                                  request.status === 'approved' ? "bg-green-500/10 text-green-400" :
+                                  "bg-red-500/10 text-red-400"
+                                )}>
+                                  {request.status}
+                                </span>
+                              </td>
+                              <td className="px-8 py-6 text-right">
+                                {request.status === 'pending' && (
+                                  <div className="flex justify-end gap-2">
+                                    <button 
+                                      onClick={() => handleDenyTempRef(request)}
+                                      className="p-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-all"
+                                      title="Deny Request"
+                                    >
+                                      <X size={16} />
+                                    </button>
+                                    <button 
+                                      onClick={() => handleApproveTempRef(request)}
+                                      className="p-2 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded-lg transition-all"
+                                      title="Approve Request"
+                                    >
+                                      <Check size={16} />
+                                    </button>
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                          {allTempRefRequests.length === 0 && (
+                            <tr>
+                              <td colSpan={4} className="px-8 py-12 text-center text-muted-foreground italic">
+                                No temporary referee requests found.
+                              </td>
+                            </tr>
                           )}
                         </tbody>
                       </table>

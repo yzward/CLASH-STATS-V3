@@ -47,18 +47,40 @@ service cloud.firestore {
     
     function isAdmin() {
       return isAuthenticated() && (
-        request.auth.token.email in ["armanialofa@gmail.com", "armani@drawzy.co.nz", "drawzy@clash.local"] ||
+        request.auth.token.get('email', '') in ["armanialofa@gmail.com", "armani@drawzy.co.nz", "drawzy@clash.local"] ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
       );
     }
 
+    function isTempRef() {
+      return isAuthenticated() && (
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'temp_ref') ||
+        (exists(/databases/$(database)/documents/temp_ref_requests/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/temp_ref_requests/$(request.auth.uid)).data.status == 'approved' &&
+         get(/databases/$(database)/documents/temp_ref_requests/$(request.auth.uid)).data.get('targetUid', null) == null)
+      );
+    }
+
+    function getApprovedTargetUid() {
+      return exists(/databases/$(database)/documents/temp_ref_requests/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/temp_ref_requests/$(request.auth.uid)).data.status == 'approved' &&
+             get(/databases/$(database)/documents/temp_ref_requests/$(request.auth.uid)).data.get('targetUid', null) != null
+             ? get(/databases/$(database)/documents/temp_ref_requests/$(request.auth.uid)).data.targetUid
+             : null;
+    }
+
     function isReferee() {
       return isAuthenticated() && (
         isAdmin() ||
+        isTempRef() ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
          (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'referee' ||
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get(['permissions', 'can_ref_matches'], false) == true))
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get(['permissions', 'can_ref_matches'], false) == true)) ||
+        (getApprovedTargetUid() != null && exists(/databases/$(database)/documents/users/$(getApprovedTargetUid())) &&
+         (get(/databases/$(database)/documents/users/$(getApprovedTargetUid())).data.role == 'referee' ||
+          get(/databases/$(database)/documents/users/$(getApprovedTargetUid())).data.get(['permissions', 'can_ref_matches'], false) == true))
       );
     }
 
@@ -70,7 +92,7 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow create: if isReferee() && 
                     request.resource.data.keys().hasAll(['tournamentId', 'matchId', 'player1Name', 'player2Name', 'pointType', 'scoringPlayer', 'pointsAwarded', 'refereeId', 'timestamp']) &&
-                    request.resource.data.refereeId == request.auth.uid;
+                    (request.resource.data.refereeId == request.auth.uid || request.resource.data.refereeId == getApprovedTargetUid());
       allow update, delete: if isAdmin();
     }
 
@@ -80,19 +102,19 @@ service cloud.firestore {
       // Allow referees to grab a match (create) if it's assigned to them
       allow create: if isAuthenticated() && (
         isAdmin() || 
-        (isReferee() && request.resource.data.assignedToUid == request.auth.uid)
+        (isReferee() && (request.resource.data.assignedToUid == request.auth.uid || request.resource.data.assignedToUid == getApprovedTargetUid()))
       );
       
       // Allow referees to update their own assignments (e.g., start, finish)
       allow update: if isAuthenticated() && (
         isAdmin() || 
-        (isReferee() && resource.data.assignedToUid == request.auth.uid && request.resource.data.assignedToUid == request.auth.uid)
+        (isReferee() && (resource.data.assignedToUid == request.auth.uid || resource.data.assignedToUid == getApprovedTargetUid()) && (request.resource.data.assignedToUid == request.auth.uid || request.resource.data.assignedToUid == getApprovedTargetUid()))
       );
       
       // Allow referees to unassign themselves (delete)
       allow delete: if isAuthenticated() && (
         isAdmin() || 
-        (isReferee() && resource.data.assignedToUid == request.auth.uid)
+        (isReferee() && (resource.data.assignedToUid == request.auth.uid || resource.data.assignedToUid == getApprovedTargetUid()))
       );
     }
 
@@ -135,6 +157,14 @@ service cloud.firestore {
                     request.resource.data.challongeApiCount == resource.data.challongeApiCount + 1;
       // Only admins can initialize or reset stats
       allow create, delete: if isAdmin();
+    }
+
+    match /temp_ref_requests/{requestId} {
+      allow create: if isAuthenticated() && 
+                    request.resource.data.uid == request.auth.uid &&
+                    request.resource.data.status == 'pending';
+      allow read: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
+      allow update, delete: if isAdmin();
     }
 
     // Default deny

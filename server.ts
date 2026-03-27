@@ -19,6 +19,7 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
+  app.set('trust proxy', true);
   app.use(express.json());
 
   // Discord Auth URL
@@ -27,7 +28,9 @@ async function startServer() {
       return res.status(500).json({ error: "DISCORD_CLIENT_ID is not configured." });
     }
 
-    const redirectUri = `${req.protocol}://${req.get("host")}/api/auth/discord/callback`;
+    const protocol = req.headers['x-forwarded-proto'] || (req.headers['host']?.includes('localhost') ? 'http' : 'https');
+    const host = req.headers['host'];
+    const redirectUri = `${protocol}://${host}/api/auth/discord/callback`;
     const params = new URLSearchParams({
       client_id: DISCORD_CLIENT_ID,
       redirect_uri: redirectUri,
@@ -43,7 +46,9 @@ async function startServer() {
     const { code } = req.query;
     if (!code) return res.status(400).send("No code provided");
 
-    const redirectUri = `${req.protocol}://${req.get("host")}/api/auth/discord/callback`;
+    const protocol = req.headers['x-forwarded-proto'] || (req.headers['host']?.includes('localhost') ? 'http' : 'https');
+    const host = req.headers['host'];
+    const redirectUri = `${protocol}://${host}/api/auth/discord/callback`;
 
     try {
       // 1. Exchange code for token
@@ -133,7 +138,7 @@ async function startServer() {
             <script>
               window.opener.postMessage({ 
                 type: 'OAUTH_AUTH_ERROR', 
-                error: '${error.message}' 
+                error: ${JSON.stringify(error.message || String(error))}
               }, '*');
               window.close();
             </script>

@@ -76,7 +76,7 @@
       "properties": {
         "role": {
           "type": "string",
-          "enum": ["admin", "referee"],
+          "enum": ["admin", "referee", "temp_ref"],
           "description": "The user's role."
         },
         "username": {
@@ -86,10 +86,22 @@
         "email": {
           "type": "string",
           "format": "email",
-          "description": "The user's email (derived from username)."
+          "description": "The user's email (derived from username or null for temp refs)."
         }
       },
-      "required": ["role", "username", "email"]
+      "required": ["role", "username"]
+    },
+    "TempRefRequest": {
+      "title": "TempRefRequest",
+      "description": "A request for temporary referee access.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "status": { "type": "string", "enum": ["pending", "approved", "denied"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "uid": { "type": "string", "description": "The UID of the anonymous user requesting access." }
+      },
+      "required": ["name", "status", "createdAt", "uid"]
     },
     "Tournament": {
       "title": "Tournament",
@@ -158,6 +170,10 @@
     "/stats/{statId}": {
       "schema": "Stats",
       "description": "Collection of global statistics."
+    },
+    "/temp_ref_requests/{requestId}": {
+      "schema": "TempRefRequest",
+      "description": "Collection of temporary referee access requests."
     }
   }
 }

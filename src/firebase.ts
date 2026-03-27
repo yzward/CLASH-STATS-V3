@@ -6,7 +6,8 @@ import {
   signOut,
   onAuthStateChanged,
   signInWithPopup,
-  GoogleAuthProvider
+  GoogleAuthProvider,
+  signInAnonymously
 } from 'firebase/auth';
 import { 
   initializeFirestore,
@@ -50,6 +51,7 @@ export {
   onAuthStateChanged,
   signInWithPopup,
   GoogleAuthProvider,
+  signInAnonymously,
   doc,
   getDoc,
   collection,

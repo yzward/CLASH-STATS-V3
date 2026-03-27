@@ -9,7 +9,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const DISCORD_GUILD_ID = process.env.DISCORD_GUILD_ID;
   const DISCORD_ALLOWED_ROLE_IDS = (process.env.DISCORD_ALLOWED_ROLE_IDS || "").split(",").map(id => id.trim()).filter(Boolean);
 
-  const protocol = req.headers['x-forwarded-proto'] || 'http';
+  const protocol = req.headers['x-forwarded-proto'] || (req.headers['host']?.includes('localhost') ? 'http' : 'https');
   const host = req.headers['host'];
   const redirectUri = `${protocol}://${host}/api/auth/discord/callback`;
 
@@ -100,7 +100,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           <script>
             window.opener.postMessage({ 
               type: 'OAUTH_AUTH_ERROR', 
-              error: '${error.message}' 
+              error: ${JSON.stringify(error.message || String(error))}
             }, '*');
             window.close();
           </script>

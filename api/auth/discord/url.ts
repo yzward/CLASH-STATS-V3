@@ -7,7 +7,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(500).json({ error: "DISCORD_CLIENT_ID is not configured." });
   }
 
-  const protocol = req.headers['x-forwarded-proto'] || 'http';
+  const protocol = req.headers['x-forwarded-proto'] || (req.headers['host']?.includes('localhost') ? 'http' : 'https');
   const host = req.headers['host'];
   const redirectUri = `${protocol}://${host}/api/auth/discord/callback`;
   
