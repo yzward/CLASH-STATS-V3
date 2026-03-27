@@ -145,7 +145,7 @@ async function startServer() {
 
   // Discord Webhook - Post Stats
   app.post("/api/discord/post-stats", async (req, res) => {
-    const { eventName, eventUrl, standings, totals } = req.body;
+    const { eventName, eventUrl, standings, totals, includeTop3, includeTop10, overallStandings, includeChallongeLink, mode } = req.body;
     const webhookUrl = process.env.DISCORD_WEBHOOK_URL;
 
     if (!webhookUrl) {
@@ -156,60 +156,106 @@ async function startServer() {
     const medals = ["🥇", "🥈", "🥉"];
     const divider = "▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬";
     
-    // Featured Top 10 (Detailed)
-    const featuredStandings = (standings || []).slice(0, 10).map((s: any, i: number) => {
-      const rankIndicator = medals[i] || `**${i + 1}.**`;
-      const stats = `\`${s.wins || 0}W-${s.losses || 0}L\` • \`${s.points || 0} pts\``;
-      const details = `\`BUR:${s.bur || 0} | EXT:${s.ext || 0} | OVR:${s.ovr || 0} | SPN:${s.spn || 0} | PEN:${s.pen || 0}\``;
-      
-      return `${rankIndicator} **${s.name || 'Unknown'}**\n${stats}\n${details}\n${divider}`;
-    }).join('\n');
+    const fields = [];
 
-    // Compact 11+ (High Density)
-    const remainingStandings = (standings || []).slice(10).map((s: any, i: number) => {
-      return `\`#${i + 11}\` **${s.name}** (${s.wins}-${s.losses}) \`B:${s.bur}|E:${s.ext}|O:${s.ovr}\``;
-    }).join(' • ');
-
-    const safeTotals = {
-      matches: totals?.matches || 0,
-      xtr: totals?.xtr || 0,
-      ovr: totals?.ovr || 0,
-      bur: totals?.bur || 0,
-      spn: totals?.spn || 0,
-    };
-
-    // Format Embed
-    const fields = [
-      {
-        name: "📊 Event Totals",
-        value: `**Matches:** \`${safeTotals.matches}\`\n**Xtreme:** \`${safeTotals.xtr}\` • **Over:** \`${safeTotals.ovr}\`\n**Burst:** \`${safeTotals.bur}\` • **Spin:** \`${safeTotals.spn}\``,
-        inline: false
-      },
-      {
-        name: "🥇 Top 10 Standings",
-        value: featuredStandings || "No standings data available",
-        inline: false
+    if (mode === 'current') {
+      let displayStandings = standings || [];
+      if (includeTop3) {
+        displayStandings = displayStandings.slice(0, 3);
+      } else if (includeTop10) {
+        displayStandings = displayStandings.slice(0, 10);
       }
-    ];
 
-    // Only add "Rest of Field" if there are more than 10 players
-    if (remainingStandings) {
-      // Discord field limit is 1024, so we truncate if needed
-      const truncatedRemaining = remainingStandings.length > 1000 
-        ? remainingStandings.substring(0, 997) + "..." 
-        : remainingStandings;
+      // Featured Top 10 (Detailed)
+      const featuredStandings = displayStandings.slice(0, 10).map((s: any, i: number) => {
+        const rankIndicator = medals[i] || `**${i + 1}.**`;
+        const stats = `\`${s.wins || 0}W-${s.losses || 0}L\` • \`${s.points || 0} pts\``;
+        const details = `\`BUR:${s.bur || 0} | EXT:${s.ext || 0} | OVR:${s.ovr || 0} | SPN:${s.spn || 0} | PEN:${s.pen || 0}\``;
         
-      fields.push({
-        name: "📋 Full Field Rankings",
-        value: truncatedRemaining,
-        inline: false
-      });
+        return `${rankIndicator} **${s.name || 'Unknown'}**\n${stats}\n${details}\n${divider}`;
+      }).join('\n');
+
+      // Compact 11+ (High Density)
+      const remainingStandings = displayStandings.slice(10).map((s: any, i: number) => {
+        return `\`#${i + 11}\` **${s.name}** (${s.wins}-${s.losses}) \`B:${s.bur}|E:${s.ext}|O:${s.ovr}\``;
+      }).join(' • ');
+
+      if (totals) {
+        const safeTotals = {
+          matches: totals?.matches || 0,
+          xtr: totals?.xtr || 0,
+          ovr: totals?.ovr || 0,
+          bur: totals?.bur || 0,
+          spn: totals?.spn || 0,
+        };
+        fields.push({
+          name: "📊 Event Totals",
+          value: `**Matches:** \`${safeTotals.matches}\`\n**Xtreme:** \`${safeTotals.xtr}\` • **Over:** \`${safeTotals.ovr}\`\n**Burst:** \`${safeTotals.bur}\` • **Spin:** \`${safeTotals.spn}\``,
+          inline: false
+        });
+      }
+
+      if (displayStandings.length > 0) {
+        let standingsTitle = "🥇 Top 10 Standings";
+        if (includeTop3) standingsTitle = "🥇 Top 3 Standings";
+        else if (!includeTop10 && displayStandings.length > 10) standingsTitle = "🥇 Tournament Standings";
+
+        fields.push({
+          name: standingsTitle,
+          value: featuredStandings || "No standings data available",
+          inline: false
+        });
+
+        // Only add "Rest of Field" if there are more than 10 players and we aren't limiting to top 3/10
+        if (remainingStandings && !includeTop3 && !includeTop10) {
+          // Discord field limit is 1024, so we truncate if needed
+          const truncatedRemaining = remainingStandings.length > 1000 
+            ? remainingStandings.substring(0, 997) + "..." 
+            : remainingStandings;
+            
+          fields.push({
+            name: "📋 Full Field Rankings",
+            value: truncatedRemaining,
+            inline: false
+          });
+        }
+      }
+    } else {
+      // Overall mode
+      if (overallStandings && overallStandings.length > 0) {
+        let displayOverall = overallStandings;
+        if (includeTop3) {
+          displayOverall = displayOverall.slice(0, 3);
+        } else if (includeTop10) {
+          displayOverall = displayOverall.slice(0, 10);
+        }
+
+        const overallFormatted = displayOverall.map((s: any, i: number) => {
+          const rankIndicator = medals[i] || `**${i + 1}.**`;
+          return `${rankIndicator} **${s.name}** • \`${s.points} pts\` (\`${s.wins}W-${s.losses}L\`)`;
+        }).join('\n');
+
+        let title = "🌍 Overall Rankings (Top 10)";
+        if (includeTop3) title = "🌍 Overall Rankings (Top 3)";
+        else if (!includeTop10 && displayOverall.length > 10) title = "🌍 Overall Rankings";
+
+        fields.push({
+          name: title,
+          value: overallFormatted,
+          inline: false
+        });
+      }
+    }
+
+    let content = "";
+    if (includeChallongeLink && eventUrl) {
+      content = `Stay up to date with the tournament!\n**${eventName}**\n${eventUrl}`;
     }
 
     const embed: any = {
-      title: `🏆 ${(eventName || 'Tournament').substring(0, 250)} - Final Results`,
-      color: 0x5865F2,
-      description: eventUrl ? `🔗 **[View Full Bracket on Challonge](${eventUrl})**` : "Tournament results breakdown.",
+      title: mode === 'overall' ? "🌍 Overall Standings" : `🏆 ${(eventName || 'Tournament').substring(0, 250)} - Results`,
+      color: mode === 'overall' ? 0x10B981 : 0x5865F2,
+      description: mode === 'overall' ? "Global rankings across all events." : (eventUrl ? `🔗 **[View Full Bracket on Challonge](${eventUrl})**` : "Tournament results breakdown."),
       fields,
       timestamp: new Date().toISOString(),
       footer: {
@@ -226,7 +272,7 @@ async function startServer() {
       const response = await fetch(webhookUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ embeds: [embed] }),
+        body: JSON.stringify({ content, embeds: [embed] }),
       });
 
       if (!response.ok) {
@@ -238,6 +284,349 @@ async function startServer() {
     } catch (error: any) {
       console.error("Discord Webhook Error:", error);
       res.status(500).json({ error: "Failed to post to Discord", details: error.message });
+    }
+  });
+
+  // WordPress / Clash Integration
+  const WP_URL = process.env.WORDPRESS_URL;
+  const WP_USER = process.env.WORDPRESS_USERNAME;
+  const WP_PASS = process.env.WORDPRESS_APP_PASSWORD;
+
+  const getWpAuthHeader = () => {
+    if (!WP_USER || !WP_PASS) return null;
+    return `Basic ${Buffer.from(`${WP_USER}:${WP_PASS}`).toString("base64")}`;
+  };
+
+  // Fetch Clash Players
+  app.get("/api/wordpress/players", async (req, res) => {
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      // Use sportspress/v2 namespace which is more reliable for SportsPress data
+      const url = `${baseUrl}/wp-json/sportspress/v2/players?per_page=100`;
+      const response = await fetch(url, {
+        headers: { Authorization: authHeader },
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`WordPress API error: ${response.status} ${errorText}`);
+      }
+
+      const players = await response.json();
+      // Map to a simpler format for the frontend
+      const mappedPlayers = players.map((p: any) => ({
+        id: p.id,
+        name: p.title.rendered,
+        slug: p.slug
+      }));
+
+      res.json(mappedPlayers);
+    } catch (error: any) {
+      console.error("WordPress Fetch Players Error:", error);
+      res.status(500).json({ error: "Failed to fetch players from WordPress", details: error.message });
+    }
+  });
+
+  // Fetch Clash League Tables
+  app.get("/api/wordpress/tables", async (req, res) => {
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      // Use sportspress/v2 namespace for league tables
+      const url = `${baseUrl}/wp-json/sportspress/v2/tables?per_page=100`;
+      const response = await fetch(url, {
+        headers: { Authorization: authHeader },
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`WordPress API error: ${response.status} ${errorText}`);
+      }
+
+      const tables = await response.json();
+      const mappedTables = tables.map((t: any) => {
+        // SportsPress tables store data in various places depending on version/config
+        let rawData = t.sp_data || t.data || t.sp_table_data || t.table_data || {};
+        
+        // If it's a string (sometimes happens with meta), try to parse it
+        if (typeof rawData === 'string') {
+          try {
+            rawData = JSON.parse(rawData);
+          } catch (e) {
+            console.error("Failed to parse table data string:", e);
+          }
+        }
+
+        // Sometimes the data is nested under a 'rows' or 'data' key within the object
+        let tableData = rawData;
+        if (rawData && typeof rawData === 'object') {
+          if (rawData.rows && typeof rawData.rows === 'object') {
+            tableData = rawData.rows;
+          } else if (rawData.data && typeof rawData.data === 'object' && !Array.isArray(rawData.data)) {
+            tableData = rawData.data;
+          }
+        }
+
+        return {
+          id: t.id,
+          name: t.title.rendered,
+          data: tableData
+        };
+      });
+
+      res.json(mappedTables);
+    } catch (error: any) {
+      console.error("WordPress Fetch Tables Error:", error);
+      res.status(500).json({ error: "Failed to fetch tables from WordPress", details: error.message });
+    }
+  });
+
+  // Get WordPress Leagues
+  app.get("/api/wordpress/leagues", async (req, res) => {
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      const response = await fetch(`${baseUrl}/wp-json/wp/v2/sp_league?per_page=100`, {
+        headers: { Authorization: authHeader },
+      });
+      const leagues = await response.json();
+      res.json(leagues);
+    } catch (error: any) {
+      res.status(500).json({ error: "Failed to fetch leagues from WordPress", details: error.message });
+    }
+  });
+
+  // Get WordPress Seasons
+  app.get("/api/wordpress/seasons", async (req, res) => {
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      const response = await fetch(`${baseUrl}/wp-json/wp/v2/sp_season?per_page=100`, {
+        headers: { Authorization: authHeader },
+      });
+      const seasons = await response.json();
+      res.json(seasons);
+    } catch (error: any) {
+      res.status(500).json({ error: "Failed to fetch seasons from WordPress", details: error.message });
+    }
+  });
+
+  // Get WordPress Player Lists
+  app.get("/api/wordpress/player-lists", async (req, res) => {
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      const response = await fetch(`${baseUrl}/wp-json/sportspress/v2/lists?per_page=100`, {
+        headers: { Authorization: authHeader },
+      });
+      const lists = await response.json();
+      res.json(lists);
+    } catch (error: any) {
+      res.status(500).json({ error: "Failed to fetch player lists from WordPress", details: error.message });
+    }
+  });
+
+  // Get WordPress Player List Data
+  app.get("/api/wordpress/player-lists/:id", async (req, res) => {
+    const { id } = req.params;
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      const response = await fetch(`${baseUrl}/wp-json/sportspress/v2/lists/${id}`, {
+        headers: { Authorization: authHeader },
+      });
+      const list = await response.json();
+      
+      // Map data similarly to tables
+      let rawData = list.sp_data || list.data || list.sp_list_data || list.list_data || {};
+      if (typeof rawData === 'string') {
+        try {
+          rawData = JSON.parse(rawData);
+        } catch (e) {
+          console.error("Failed to parse list data string:", e);
+        }
+      }
+
+      let listData = rawData;
+      if (rawData && typeof rawData === 'object') {
+        if (rawData.rows && typeof rawData.rows === 'object') {
+          listData = rawData.rows;
+        } else if (rawData.data && typeof rawData.data === 'object' && !Array.isArray(rawData.data)) {
+          listData = rawData.data;
+        }
+      }
+
+      res.json({
+        id: list.id,
+        name: list.title?.rendered || "Player List",
+        data: listData
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: "Failed to fetch player list from WordPress", details: error.message });
+    }
+  });
+
+  // Create Clash Player
+  app.post("/api/wordpress/players", async (req, res) => {
+    const { name } = req.body;
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      // Create player using sportspress/v2 namespace
+      const url = `${baseUrl}/wp-json/sportspress/v2/players`;
+      const response = await fetch(url, {
+        method: "POST",
+        headers: { 
+          Authorization: authHeader,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          title: name,
+          status: "publish"
+        })
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`WordPress API error: ${response.status} ${errorText}`);
+      }
+
+      const player = await response.json();
+      res.json({
+        id: player.id,
+        name: player.title.rendered,
+        slug: player.slug
+      });
+    } catch (error: any) {
+      console.error("WordPress Create Player Error:", error);
+      res.status(500).json({ error: "Failed to create player in WordPress", details: error.message });
+    }
+  });
+
+  // Sync Event/Stats to Clash
+  app.post("/api/wordpress/sync-event", async (req, res) => {
+    const { eventName, standings, tournamentId, leagueId, seasonId } = req.body;
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      
+      // 1. Find or Create Players in WordPress
+      const wpPlayersResponse = await fetch(`${baseUrl}/wp-json/sportspress/v2/players?per_page=100`, {
+        headers: { Authorization: authHeader },
+      });
+      const existingWpPlayers = await wpPlayersResponse.json();
+      
+      const results: any = {};
+      
+      for (let i = 0; i < standings.length; i++) {
+        const standing = standings[i];
+        let wpPlayer = existingWpPlayers.find((p: any) => p.title.rendered.toLowerCase() === standing.name.toLowerCase());
+        
+        if (!wpPlayer) {
+          // Create player if not found
+          const createResponse = await fetch(`${baseUrl}/wp-json/sportspress/v2/players`, {
+            method: "POST",
+            headers: { 
+              Authorization: authHeader,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              title: standing.name,
+              status: "publish"
+            })
+          });
+          if (createResponse.ok) {
+            wpPlayer = await createResponse.json();
+          }
+        }
+        
+        if (wpPlayer) {
+          // Map local stats to SportsPress result keys based on the provided equations
+          // Using the internal keys: spinfin, burfin, ovrfin, extfin, pp
+          // And outcomes: onew (1st), twow (2nd), threew (3rd), fourw (4th), eightw (5th-8th), ninew (Entered)
+          results[wpPlayer.id] = {
+            w: standing.wins || 0,
+            l: standing.losses || 0,
+            pts: standing.points || 0,
+            spinfin: standing.spn || 0,
+            burfin: standing.bur || 0,
+            ovrfin: standing.ovr || 0,
+            extfin: standing.ext || 0,
+            pp: standing.pen || 0,
+            eventsattended: 1, // Each sync counts as 1 event attended for that player
+            onew: i === 0 ? 1 : 0,
+            twow: i === 1 ? 1 : 0,
+            threew: i === 2 ? 1 : 0,
+            fourw: i === 3 ? 1 : 0,
+            eightw: (i >= 4 && i <= 7) ? 1 : 0,
+            ninew: 1 // Everyone who entered gets "Entered"
+          };
+        }
+      }
+
+      // 2. Create the Event
+      const eventData: any = {
+        title: eventName,
+        status: "publish",
+        results: results
+      };
+
+      if (leagueId) eventData.leagues = [Number(leagueId)];
+      if (seasonId) eventData.seasons = [Number(seasonId)];
+
+      const eventResponse = await fetch(`${baseUrl}/wp-json/sportspress/v2/events`, {
+        method: "POST",
+        headers: { 
+          Authorization: authHeader,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(eventData)
+      });
+
+      if (!eventResponse.ok) {
+        const errorText = await eventResponse.text();
+        throw new Error(`Failed to create event: ${eventResponse.status} ${errorText}`);
+      }
+
+      const event = await eventResponse.json();
+      
+      res.json({ 
+        success: true, 
+        message: `Successfully synced ${standings.length} players to event "${eventName}"`,
+        eventId: event.id
+      });
+    } catch (error: any) {
+      console.error("WordPress Sync Error:", error);
+      res.status(500).json({ error: "Failed to sync to WordPress", details: error.message });
     }
   });
 

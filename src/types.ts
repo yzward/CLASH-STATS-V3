@@ -23,7 +23,7 @@ export interface Tournament {
   tournament_type: string;
   participants: Participant[];
   matches: Match[];
-  status?: 'active' | 'completed';
+  status?: 'pending' | 'active' | 'completed';
 }
 
 export interface MatchLog {
@@ -50,6 +50,7 @@ export interface MatchAssignment {
   status?: 'grabbed' | 'assigned' | 'logged' | 'submitted';
   setsToWin?: number;
   pointCap?: number;
+  feedback?: string;
 }
 
 export interface UserProfile {

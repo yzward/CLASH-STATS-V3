@@ -19,6 +19,7 @@ import {
   UserPlus,
   ArrowRight,
   ArrowLeftRight,
+  BarChart3,
   Hand,
   Check,
   Send,
@@ -35,7 +36,10 @@ import {
   ShieldCheck,
   ArrowLeft,
   Heart,
-  MessageSquare
+  MessageSquare,
+  Play,
+  ExternalLink,
+  Info
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
@@ -120,18 +124,46 @@ function AppContent() {
   };
 
   const [viewMode, setViewMode] = useState<ViewMode>('REF');
-  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'ROLES'>('ASSIGNMENTS');
+  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'TOURNAMENTS' | 'STANDINGS'>('ASSIGNMENTS');
   const [tournamentId, setTournamentId] = useState('');
   const [communityId, setCommunityId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [allTournaments, setAllTournaments] = useState<Tournament[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncProgress, setSyncProgress] = useState<string>('');
+  const [bulkParticipantsInput, setBulkParticipantsInput] = useState('');
+  const [isAddingParticipants, setIsAddingParticipants] = useState(false);
+  const [wpPlayers, setWpPlayers] = useState<any[]>([]);
+  const [isFetchingWp, setIsFetchingWp] = useState(false);
+  const [selectedWpPlayers, setSelectedWpPlayers] = useState<number[]>([]);
+  const [isSyncingToWp, setIsSyncingToWp] = useState(false);
+  const [showStatsLegend, setShowStatsLegend] = useState(false);
+  const [wpLeagues, setWpLeagues] = useState<any[]>([]);
+  const [wpSeasons, setWpSeasons] = useState<any[]>([]);
+  const [wpPlayerLists, setWpPlayerLists] = useState<any[]>([]);
+  const [selectedLeagueId, setSelectedLeagueId] = useState<string>('');
+  const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
+  const [selectedPlayerListId, setSelectedPlayerListId] = useState<string>('560');
+  const [playerListData, setPlayerListData] = useState<any>(null);
+  const [isFetchingListData, setIsFetchingListData] = useState(false);
   const [syncStatus, setSyncStatus] = useState<'idle' | 'success' | 'error'>('idle');
+  const [newTournamentName, setNewTournamentName] = useState('');
+  const [newTournamentType, setNewTournamentType] = useState('single elimination');
+  const [isCreatingTournament, setIsCreatingTournament] = useState(false);
+  const [isTwoStage, setIsTwoStage] = useState(false);
+  const [groupStageType, setGroupStageType] = useState('round robin');
+  const [groupStageGroupSize, setGroupStageGroupSize] = useState(4);
+  const [groupStageAdvanceCount, setGroupStageAdvanceCount] = useState(2);
+  const [isStartingTournament, setIsStartingTournament] = useState(false);
   const [currentMatch, setCurrentMatch] = useState<Match | null>(null);
   const [matchLogs, setMatchLogs] = useState<MatchLog[]>([]);
   const [assignments, setAssignments] = useState<MatchAssignment[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
+  const [standingsFilterType, setStandingsFilterType] = useState<'TOURNAMENT' | 'PLAYER_LIST'>('TOURNAMENT');
+  const [standingsTournamentId, setStandingsTournamentId] = useState<string>('');
+  const [wpTables, setWpTables] = useState<any[]>([]);
+  const [selectedWpTableId, setSelectedWpTableId] = useState<number | null>(null);
+  const [isFetchingWpTables, setIsFetchingWpTables] = useState(false);
   const [customRoles, setCustomRoles] = useState<CustomRole[]>([]);
   const [score1, setScore1] = useState(0);
   const [score2, setScore2] = useState(0);
@@ -175,6 +207,7 @@ function AppContent() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [isFinishing, setIsFinishing] = useState(false);
+  const [matchFeedback, setMatchFeedback] = useState('');
   const [pendingAssignments, setPendingAssignments] = useState<Record<string, string>>({});
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
   const [isRoleModalOpen, setIsRoleModalOpen] = useState(false);
@@ -200,6 +233,16 @@ function AppContent() {
   const [showMatchLog, setShowMatchLog] = useState<Record<string, boolean>>({});
   const [challongeApiCount, setChallongeApiCount] = useState(0);
 
+  const [discordExportOptions, setDiscordExportOptions] = useState({
+    mode: 'current' as 'current' | 'overall',
+    includeTotals: true,
+    includeTop3: false,
+    includeTop10: false,
+    includeChallongeLink: true
+  });
+  const [showDiscordConfirm, setShowDiscordConfirm] = useState(false);
+  const [showDiscordOptions, setShowDiscordOptions] = useState(false);
+
   // Refs for tracking previous state to detect new events for notifications
   const prevAssignmentsRef = useRef<MatchAssignment[]>([]);
   const prevSyncStatusRef = useRef<'idle' | 'success' | 'error'>('idle');
@@ -213,10 +256,7 @@ function AppContent() {
       
       if (opsTab === 'ASSIGNMENTS' && !canAssign) {
         if (canViewLogs) setOpsTab('LOGGED');
-        else if (canManageUsers) setOpsTab('ROLES');
-      } else if (opsTab === 'ROLES' && !canManageUsers) {
-        if (canAssign) setOpsTab('ASSIGNMENTS');
-        else if (canViewLogs) setOpsTab('LOGGED');
+        else if (canManageUsers) setOpsTab('USERS');
       }
     }
   }, [viewMode, userProfile, opsTab]);
@@ -575,6 +615,353 @@ function AppContent() {
       });
     } catch (error) {
       handleFirestoreError(error, OperationType.UPDATE, `tournaments/${t.id}`);
+    }
+  };
+
+  const fetchWpLeagues = async () => {
+    try {
+      const response = await fetch('/api/wordpress/leagues');
+      if (response.ok) {
+        const data = await response.json();
+        if (Array.isArray(data)) {
+          setWpLeagues(data);
+        } else {
+          console.error('WordPress Leagues data is not an array:', data);
+          setWpLeagues([]);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch leagues:', error);
+      setWpLeagues([]);
+    }
+  };
+
+  const fetchWpSeasons = async () => {
+    try {
+      const response = await fetch('/api/wordpress/seasons');
+      if (response.ok) {
+        const data = await response.json();
+        if (Array.isArray(data)) {
+          setWpSeasons(data);
+        } else {
+          console.error('WordPress Seasons data is not an array:', data);
+          setWpSeasons([]);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch seasons:', error);
+      setWpSeasons([]);
+    }
+  };
+
+  const fetchWpPlayerLists = async () => {
+    try {
+      const response = await fetch('/api/wordpress/player-lists');
+      if (response.ok) {
+        const data = await response.json();
+        if (Array.isArray(data)) {
+          setWpPlayerLists(data);
+        } else {
+          console.error('WordPress Player Lists data is not an array:', data);
+          setWpPlayerLists([]);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch player lists:', error);
+      setWpPlayerLists([]);
+    }
+  };
+
+  const fetchPlayerListData = async (id: string) => {
+    setIsFetchingListData(true);
+    try {
+      const response = await fetch(`/api/wordpress/player-lists/${id}`);
+      if (response.ok) {
+        const data = await response.json();
+        setPlayerListData(data);
+      }
+    } catch (error) {
+      console.error('Failed to fetch player list data:', error);
+    } finally {
+      setIsFetchingListData(false);
+    }
+  };
+
+  useEffect(() => {
+    if (opsTab === 'STANDINGS') {
+      fetchWpLeagues();
+      fetchWpSeasons();
+      fetchWpPlayerLists();
+      if (selectedPlayerListId) {
+        fetchPlayerListData(selectedPlayerListId);
+      }
+    }
+  }, [opsTab]);
+
+  useEffect(() => {
+    if (selectedPlayerListId) {
+      fetchPlayerListData(selectedPlayerListId);
+    }
+  }, [selectedPlayerListId]);
+
+  const fetchWpTables = async () => {
+    setIsFetchingWpTables(true);
+    try {
+      const response = await fetch('/api/wordpress/tables');
+      if (!response.ok) throw new Error('Failed to fetch tables from WordPress');
+      const data = await response.json();
+      if (Array.isArray(data)) {
+        setWpTables(data);
+        if (data.length > 0 && !selectedWpTableId) {
+          setSelectedWpTableId(data[0].id);
+        }
+      } else {
+        console.error('WordPress Tables data is not an array:', data);
+        setWpTables([]);
+      }
+    } catch (error: any) {
+      console.error('WordPress Fetch Tables Error:', error);
+      setWpTables([]);
+    } finally {
+      setIsFetchingWpTables(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tournament?.id && !standingsTournamentId) {
+      setStandingsTournamentId(tournament.id.toString());
+    }
+  }, [tournament, standingsTournamentId]);
+
+  useEffect(() => {
+    if (opsTab === 'STANDINGS' && standingsFilterType === 'PLAYER_LIST') {
+      fetchWpPlayerLists();
+    }
+  }, [opsTab, standingsFilterType]);
+
+  const fetchWpPlayers = async () => {
+    setIsFetchingWp(true);
+    try {
+      const response = await fetch('/api/wordpress/players');
+      if (!response.ok) throw new Error('Failed to fetch players from WordPress');
+      const data = await response.json();
+      if (Array.isArray(data)) {
+        setWpPlayers(data);
+        toast.success(`Fetched ${data.length} players from Clash`);
+      } else {
+        console.error('WordPress Players data is not an array:', data);
+        setWpPlayers([]);
+      }
+    } catch (error: any) {
+      console.error('WordPress Fetch Error:', error);
+      toast.error('Failed to fetch players from Clash');
+      setWpPlayers([]);
+    } finally {
+      setIsFetchingWp(false);
+    }
+  };
+
+  const createWpPlayer = async (name: string) => {
+    const confirmCreate = window.confirm(`Create player "${name}" in WordPress?`);
+    if (!confirmCreate) return;
+
+    try {
+      const response = await fetch('/api/wordpress/players', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name })
+      });
+
+      if (!response.ok) throw new Error('Failed to create player in WordPress');
+      const newPlayer = await response.json();
+      setWpPlayers([...wpPlayers, newPlayer]);
+      toast.success(`Player "${name}" created in Clash`);
+    } catch (error: any) {
+      console.error('WordPress Create Player Error:', error);
+      toast.error('Failed to create player in Clash');
+    }
+  };
+
+  const bulkAddWpPlayers = async () => {
+    if (!tournamentId) {
+      toast.error('No tournament selected');
+      return;
+    }
+    if (selectedWpPlayers.length === 0) {
+      toast.error('No players selected');
+      return;
+    }
+
+    const playersToAdd = (Array.isArray(wpPlayers) ? wpPlayers : []).filter(p => selectedWpPlayers.includes(p.id));
+    const confirmAdd = window.confirm(`Add ${playersToAdd.length} players to Challonge?`);
+    if (!confirmAdd) return;
+
+    setIsSyncing(true);
+    setSyncProgress('Adding players to Challonge...');
+
+    try {
+      for (const player of playersToAdd) {
+        setSyncProgress(`Adding ${player.name}...`);
+        const response = await fetch(`/api/challonge/tournaments/${tournamentId}/participants.json`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            participant: { name: player.name }
+          })
+        });
+        if (!response.ok) console.error(`Failed to add ${player.name}`);
+      }
+      toast.success('Bulk add complete');
+      handleSync(); // Refresh tournament data
+    } catch (error: any) {
+      console.error('Bulk Add Error:', error);
+      toast.error('Failed to complete bulk add');
+    } finally {
+      setIsSyncing(false);
+      setSyncProgress('');
+      setSelectedWpPlayers([]);
+    }
+  };
+
+  const syncToClash = async () => {
+    if (!tournament) return;
+    setIsSyncingToWp(true);
+    try {
+      const standings = getStandings(matchLogs, tournament.participants, tournament.id.toString(), tournament.matches);
+      const response = await fetch('/api/wordpress/sync-event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventName: tournament.name,
+          standings,
+          tournamentId: tournament.id,
+          leagueId: selectedLeagueId,
+          seasonId: selectedSeasonId
+        })
+      });
+
+      if (!response.ok) throw new Error('Failed to sync to Clash');
+      const result = await response.json();
+      toast.success('Sync to Clash successful', { description: result.message });
+    } catch (error: any) {
+      console.error('Clash Sync Error:', error);
+      toast.error('Failed to sync to Clash');
+    } finally {
+      setIsSyncingToWp(false);
+    }
+  };
+
+  const unlinkedPlayers = useMemo(() => {
+    if (!tournament || !Array.isArray(wpPlayers) || wpPlayers.length === 0) return [];
+    return tournament.participants.filter(p => 
+      !wpPlayers.some(wp => wp && wp.name && wp.name.toLowerCase() === p.name.toLowerCase())
+    );
+  }, [tournament, wpPlayers]);
+
+  const handleCreateTournament = async () => {
+    if (!newTournamentName.trim()) {
+      toast.error('Please enter a tournament name');
+      return;
+    }
+    setIsCreatingTournament(true);
+    try {
+      const tournamentData: any = {
+        name: newTournamentName,
+        tournament_type: newTournamentType,
+        url: `sp_${Date.now()}`
+      };
+
+      if (isTwoStage) {
+        tournamentData.two_stage_tournament = true;
+        tournamentData.group_stage_type = groupStageType;
+        tournamentData.group_stage_group_size = groupStageGroupSize;
+        tournamentData.group_stage_advance_count = groupStageAdvanceCount;
+      }
+
+      const response = await fetch('/api/challonge/tournaments.json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tournament: tournamentData
+        })
+      });
+      if (!response.ok) throw new Error('Failed to create tournament');
+      const data = await response.json();
+      toast.success('Tournament created successfully');
+      setNewTournamentName('');
+      setIsTwoStage(false);
+      setTournamentId(data.tournament.url);
+      handleSync();
+    } catch (error: any) {
+      console.error('Create Tournament Error:', error);
+      toast.error('Failed to create tournament');
+    } finally {
+      setIsCreatingTournament(false);
+    }
+  };
+
+  const handleStartTournament = async () => {
+    if (!tournamentId) return;
+    const confirmStart = window.confirm('Start this tournament? This will generate the bracket.');
+    if (!confirmStart) return;
+
+    setIsStartingTournament(true);
+    try {
+      const response = await fetch(`/api/challonge/tournaments/${tournamentId}/start.json`, {
+        method: 'POST'
+      });
+      if (!response.ok) throw new Error('Failed to start tournament');
+      toast.success('Tournament started!');
+      handleSync();
+    } catch (error: any) {
+      console.error('Start Tournament Error:', error);
+      toast.error('Failed to start tournament');
+    } finally {
+      setIsStartingTournament(false);
+    }
+  };
+
+  const handleBulkAddParticipants = async () => {
+    if (!tournamentId) {
+      toast.error('No tournament selected');
+      return;
+    }
+    const names = bulkParticipantsInput.split('\n').map(n => n.trim()).filter(n => n.length > 0);
+    if (names.length === 0) {
+      toast.error('Please enter at least one name');
+      return;
+    }
+
+    const confirmAdd = window.confirm(`Add ${names.length} participants to Challonge?`);
+    if (!confirmAdd) return;
+
+    setIsAddingParticipants(true);
+    setSyncProgress(`Adding ${names.length} participants...`);
+
+    try {
+      for (const name of names) {
+        setSyncProgress(`Adding ${name}...`);
+        const response = await fetch(`/api/challonge/tournaments/${tournamentId}/participants.json`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            participant: { name }
+          })
+        });
+        if (!response.ok) {
+          const err = await response.json();
+          console.error(`Failed to add ${name}:`, err);
+        }
+      }
+      toast.success(`Successfully added ${names.length} participants`);
+      setBulkParticipantsInput('');
+      handleSync(); // Refresh tournament data
+    } catch (error: any) {
+      console.error('Bulk Add Error:', error);
+      toast.error('Failed to complete bulk add');
+    } finally {
+      setIsAddingParticipants(false);
+      setSyncProgress('');
     }
   };
 
@@ -982,6 +1369,7 @@ function AppContent() {
     if (assignment?.pointCap) {
       setPointCap(assignment.pointCap);
     }
+    setMatchFeedback(assignment?.feedback || '');
     setScore1(0);
     setScore2(0);
     setSetsWon1(0);
@@ -1041,13 +1429,15 @@ function AppContent() {
       if (assignment?.id) {
         try {
           await updateDoc(doc(db, 'match_assignments', assignment.id), {
-            status: 'submitted'
+            status: 'submitted',
+            feedback: matchFeedback
           });
         } catch (error) {
           handleFirestoreError(error, OperationType.UPDATE, `match_assignments/${assignment.id}`);
         }
       }
 
+      setMatchFeedback('');
       setCurrentMatch(null);
       setRefTab('DASHBOARD');
       // Refresh tournament data to show updated state
@@ -1254,13 +1644,20 @@ function AppContent() {
     });
 
     const filteredLogs = currentTournamentId 
-      ? logs.filter(l => l.tournamentId.toString() === currentTournamentId.toString())
+      ? logs.filter(l => String(l.tournamentId) === String(currentTournamentId))
       : logs;
 
+    // Helper to get main participant ID (handles group_player_ids)
+    const getMainParticipantId = (id: number | null) => {
+      if (id === null) return null;
+      const p = participants.find(part => part.id === id || part.group_player_ids?.includes(id));
+      return p ? p.id.toString() : id.toString();
+    };
+
     // Group logs by match
-    const matchIds = Array.from(new Set(filteredLogs.map(l => l.matchId.toString())));
+    const matchIds = Array.from(new Set(filteredLogs.map(l => String(l.matchId))));
     matchIds.forEach(mId => {
-      const mLogs = filteredLogs.filter(l => l.matchId.toString() === mId);
+      const mLogs = filteredLogs.filter(l => String(l.matchId) === mId);
       
       // Correctly calculate scores: Penalties give points to the OPPONENT
       const s1 = mLogs.reduce((acc, l) => {
@@ -1273,10 +1670,13 @@ function AppContent() {
         return acc + (l.scoringPlayer === 2 ? l.pointsAwarded : 0);
       }, 0);
 
-      const match = (matches || tournament?.matches || []).find(m => m.id.toString() === mId);
+      const match = (matches || tournament?.matches || []).find(m => String(m.id) === mId);
       if (match) {
-        const p1Stats = match.player1_id !== null ? playerStats[match.player1_id.toString()] : null;
-        const p2Stats = match.player2_id !== null ? playerStats[match.player2_id.toString()] : null;
+        const p1MainId = getMainParticipantId(match.player1_id);
+        const p2MainId = getMainParticipantId(match.player2_id);
+        
+        const p1Stats = p1MainId ? playerStats[p1MainId] : null;
+        const p2Stats = p2MainId ? playerStats[p2MainId] : null;
 
         if (p1Stats) {
           if (s1 > s2) p1Stats.wins++;
@@ -1295,20 +1695,21 @@ function AppContent() {
           if (type === 'penalty') {
             // Penalty is recorded for the player who COMMITTED it
             const committerId = l.scoringPlayer === 1 ? match.player1_id : match.player2_id;
-            if (committerId !== null && committerId !== undefined) {
-              const stats = playerStats[committerId.toString()];
+            const mainId = getMainParticipantId(committerId);
+            if (mainId) {
+              const stats = playerStats[mainId];
               if (stats) stats.pen++;
             }
-          } else {
-            const playerId = l.scoringPlayer === 1 ? match.player1_id : match.player2_id;
-            if (playerId !== null && playerId !== undefined) {
-              const stats = playerStats[playerId.toString()];
+          } else if (type !== 'warning') {
+            const scorerId = l.scoringPlayer === 1 ? match.player1_id : match.player2_id;
+            const mainId = getMainParticipantId(scorerId);
+            if (mainId) {
+              const stats = playerStats[mainId];
               if (stats) {
                 if (type === 'xtreme') stats.ext++;
                 else if (type === 'over') stats.ovr++;
                 else if (type === 'burst') stats.bur++;
                 else if (type === 'spin') stats.spn++;
-                else if (type === 'penalty') stats.pen++;
               }
             }
           }
@@ -1317,12 +1718,13 @@ function AppContent() {
     });
 
     return Object.values(playerStats).sort((a, b) => 
+      b.points - a.points || 
       b.wins - a.wins || 
       b.ext - a.ext || 
       b.ovr - a.ovr || 
       b.bur - a.bur || 
-      b.spn - a.spn || 
-      b.points - a.points
+      b.spn - a.spn ||
+      a.pen - b.pen
     );
   };
 
@@ -1331,7 +1733,11 @@ function AppContent() {
       toast.error("No active tournament selected");
       return;
     }
+    setShowDiscordConfirm(true);
+  };
 
+  const confirmPostToDiscord = async () => {
+    setShowDiscordConfirm(false);
     setIsPostingToDiscord(true);
     try {
       const submittedMatches = tournament.matches.filter(m => {
@@ -1349,14 +1755,42 @@ function AppContent() {
         spn: tournamentLogs.filter(l => l.pointType === 'Spin').length,
       };
 
+      const overallStandings = playerListData?.data ? Object.entries(playerListData.data)
+        .filter(([_, stats]: [string, any]) => {
+          const name = (stats.name || stats.title || "").trim().toLowerCase();
+          const points = String(stats.pts || stats.clashpoints || "").trim().toLowerCase();
+          return name !== "player" && points !== "clash points";
+        })
+        .sort(([, a]: [string, any], [, b]: [string, any]) => {
+          const ptsA = Number(a.pts || a.clashpoints || 0);
+          const ptsB = Number(b.pts || b.clashpoints || 0);
+          if (ptsB !== ptsA) return ptsB - ptsA;
+          const wA = Number(a.w || 0);
+          const wB = Number(b.w || 0);
+          if (wB !== wA) return wB - wA;
+          return 0;
+        })
+        .slice(0, 50)
+        .map(([_, stats]: [string, any]) => ({
+          name: stats.name || stats.title || "Unknown",
+          points: stats.pts || stats.clashpoints || 0,
+          wins: stats.w || 0,
+          losses: stats.l || 0
+        })) : [];
+
       const response = await fetch("/api/discord/post-stats", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           eventName: tournament.name,
           eventUrl: tournament.url,
-          standings,
-          totals
+          standings: discordExportOptions.mode === 'current' ? standings : [],
+          totals: (discordExportOptions.mode === 'current' && discordExportOptions.includeTotals) ? totals : null,
+          includeTop3: discordExportOptions.includeTop3,
+          includeTop10: discordExportOptions.includeTop10,
+          overallStandings: discordExportOptions.mode === 'overall' ? overallStandings : [],
+          includeChallongeLink: discordExportOptions.includeChallongeLink,
+          mode: discordExportOptions.mode
         }),
       });
 
@@ -1449,15 +1883,35 @@ function AppContent() {
       const referee = allUsers.find(u => u.uid === assignment?.assignedToUid)?.username || assignment?.assignedToUid || 'Unknown';
       const date = assignment?.timestamp instanceof Timestamp ? assignment.timestamp.toDate().toLocaleString() : '';
       
+      // Win condition breakdown
+      const p1Ext = logs.filter(l => l.scoringPlayer === 1 && l.pointType === 'Xtreme').length;
+      const p1Ovr = logs.filter(l => l.scoringPlayer === 1 && l.pointType === 'Over').length;
+      const p1Bur = logs.filter(l => l.scoringPlayer === 1 && l.pointType === 'Burst').length;
+      const p1Spn = logs.filter(l => l.scoringPlayer === 1 && l.pointType === 'Spin').length;
+      
+      const p2Ext = logs.filter(l => l.scoringPlayer === 2 && l.pointType === 'Xtreme').length;
+      const p2Ovr = logs.filter(l => l.scoringPlayer === 2 && l.pointType === 'Over').length;
+      const p2Bur = logs.filter(l => l.scoringPlayer === 2 && l.pointType === 'Burst').length;
+      const p2Spn = logs.filter(l => l.scoringPlayer === 2 && l.pointType === 'Spin').length;
+
       return {
         Date: date,
         Round: m.suggested_play_order || '',
         'Player 1': getPlayerName(m.player1_id),
         'Score 1': displayS1,
+        'P1 EXT': p1Ext,
+        'P1 OVR': p1Ovr,
+        'P1 BUR': p1Bur,
+        'P1 SPN': p1Spn,
         'Player 2': getPlayerName(m.player2_id),
         'Score 2': displayS2,
+        'P2 EXT': p2Ext,
+        'P2 OVR': p2Ovr,
+        'P2 BUR': p2Bur,
+        'P2 SPN': p2Spn,
         Winner: winner,
-        Referee: referee
+        Referee: referee,
+        Feedback: assignment?.feedback || ''
       };
     });
 
@@ -1476,7 +1930,7 @@ function AppContent() {
       }));
 
     // Tab 3: Event Totals
-    const tournamentLogs = matchLogs.filter(l => l.tournamentId.toString() === tournament?.id.toString());
+    const tournamentLogs = matchLogs.filter(l => String(l.tournamentId) === String(tournament?.id));
     const totals = { ext: 0, ovr: 0, bur: 0, spn: 0, pen: 0 };
     tournamentLogs.forEach(l => {
       const type = l.pointType.toLowerCase();
@@ -1509,13 +1963,17 @@ function AppContent() {
     }));
 
     const wb = XLSX.utils.book_new();
+    const ws1 = XLSX.utils.json_to_sheet(matchLogsData);
     const ws2 = XLSX.utils.json_to_sheet(standingsData);
     const ws3 = XLSX.utils.json_to_sheet(totalsData);
+    const ws4 = XLSX.utils.json_to_sheet(rawLogsData);
 
+    XLSX.utils.book_append_sheet(wb, ws1, "Match Results");
     XLSX.utils.book_append_sheet(wb, ws2, "Player Standings");
     XLSX.utils.book_append_sheet(wb, ws3, "Event Totals");
+    XLSX.utils.book_append_sheet(wb, ws4, "Raw Point Logs");
 
-    XLSX.writeFile(wb, `clash_stats_export_${new Date().getTime()}.xlsx`);
+    XLSX.writeFile(wb, `tournament_sync_${new Date().getTime()}.xlsx`);
   };
 
   if (!isAuthReady) {
@@ -1634,15 +2092,23 @@ function AppContent() {
                   <User className="text-primary" size={16} />
                 </div>
               )}
-              <div className="hidden xs:block">
-                <h1 className={cn(
-                  "text-[10px] sm:text-xs md:text-xl font-bold tracking-tight text-white leading-none",
-                  refTab === 'SCORER' && "text-[8px] sm:text-[10px]"
-                )}>CLASH STATS</h1>
-                <div className="flex items-center gap-1 md:gap-2 mt-0.5 md:mt-1">
+              <div className="hidden xs:flex flex-col">
+                <div className="flex items-center gap-2">
+                  <h1 className={cn(
+                    "text-[10px] sm:text-xs md:text-sm font-black tracking-tighter text-white leading-none uppercase",
+                    refTab === 'SCORER' && "hidden"
+                  )}>CLASH STATS</h1>
+                  {userProfile?.role && (
+                    <span className="px-1.5 py-0.5 rounded bg-primary/20 text-primary text-[7px] font-black uppercase tracking-widest border border-primary/20">
+                      {userProfile.role}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1 md:gap-2 mt-0.5">
+                  <span className="text-[7px] uppercase tracking-widest text-muted-foreground font-bold">Active Profile:</span>
                   <span className={cn(
-                    "text-[6px] sm:text-[8px] md:text-[10px] uppercase tracking-widest text-yellow-400 font-semibold truncate max-w-[40px] sm:max-w-[60px] md:max-w-none",
-                    refTab === 'SCORER' && "text-[5px] sm:text-[6px]"
+                    "text-[8px] sm:text-[10px] md:text-xs uppercase tracking-widest text-yellow-400 font-black truncate max-w-[60px] sm:max-w-[80px] md:max-w-none",
+                    refTab === 'SCORER' && "text-[7px] sm:text-[8px]"
                   )}>
                     {userProfile?.username || 'User'}
                   </span>
@@ -2246,6 +2712,17 @@ function AppContent() {
                         </div>
                       </div>
 
+                      {/* Match Feedback */}
+                      <div className="px-2 sm:px-0 mt-4">
+                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-2 block">Match Feedback / Notes</label>
+                        <textarea
+                          value={matchFeedback}
+                          onChange={(e) => setMatchFeedback(e.target.value)}
+                          placeholder="Add any feedback or notes about this match..."
+                          className="w-full bg-card border border-border rounded-xl p-3 text-xs text-white placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/50 min-h-[80px] resize-none"
+                        />
+                      </div>
+
                       {/* Finish Match Button */}
                       {(setsWon1 >= currentSet || setsWon2 >= currentSet) && (
                         <motion.div 
@@ -2311,27 +2788,6 @@ function AppContent() {
                   
                   <div className="space-y-6">
                     <div className="grid grid-cols-1 gap-4">
-                      <div className="space-y-1.5">
-                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Challonge Community (Optional)</label>
-                        <div className="relative">
-                          <input 
-                            type="text"
-                            value={communityId}
-                            onChange={(e) => setCommunityId(e.target.value)}
-                            placeholder="e.g. gsnz"
-                            className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50"
-                          />
-                          {communityId && (
-                            <button 
-                              onClick={() => setCommunityId('')}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-white transition-colors"
-                            >
-                              <X size={14} />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Tournament ID or URL</label>
                         <div className="flex gap-2">
@@ -2503,26 +2959,144 @@ function AppContent() {
                   </div>
                   <div className="flex flex-col gap-3">
                     <button 
-                      onClick={handlePostToDiscord}
-                      disabled={isPostingToDiscord}
-                      className="w-full bg-[#5865F2] hover:bg-[#4752C4] text-white px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-[#5865F2]/20"
-                    >
-                      {isPostingToDiscord ? <RefreshCw className="animate-spin" size={16} /> : <MessageSquare size={16} />}
-                      POST TO DISCORD
-                    </button>
-                    <button 
                       onClick={exportToExcel}
                       className="w-full bg-white/5 hover:bg-white/10 text-white border border-white/10 px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2"
                     >
                       <Download size={16} />
-                      EXPORT LOGS (XLSX)
+                      Export to Sheet
                     </button>
+                    <button 
+                      onClick={syncToClash}
+                      disabled={isSyncingToWp || !tournament}
+                      className="w-full bg-green-500/10 hover:bg-green-500/20 text-green-500 border border-green-500/20 px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      {isSyncingToWp ? <RefreshCw className="animate-spin" size={16} /> : <Send size={16} />}
+                      Sync to Clash Stats
+                    </button>
+                    <div className="space-y-2">
+                      <div className="flex gap-2">
+                        <button 
+                          onClick={handlePostToDiscord}
+                          disabled={isPostingToDiscord}
+                          className="flex-1 bg-[#5865F2] hover:bg-[#4752C4] text-white px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2 shadow-lg shadow-[#5865F2]/20 disabled:opacity-50"
+                        >
+                          {isPostingToDiscord ? <RefreshCw className="animate-spin" size={16} /> : <MessageSquare size={16} />}
+                          Post to Discord
+                        </button>
+                        <button
+                          onClick={() => setShowDiscordOptions(!showDiscordOptions)}
+                          className={cn(
+                            "px-3 rounded-xl border transition-all",
+                            showDiscordOptions 
+                              ? "bg-primary/20 border-primary text-primary" 
+                              : "bg-white/5 border-white/10 text-muted-foreground hover:text-white"
+                          )}
+                          title="Discord Export Options"
+                        >
+                          <Settings size={16} />
+                        </button>
+                      </div>
+                      
+                      {showDiscordOptions && (
+                        <motion.div 
+                          initial={{ opacity: 0, y: -10 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          className="flex flex-col gap-4 p-4 bg-white/5 rounded-2xl border border-white/5"
+                        >
+                          <div className="flex items-center justify-center gap-4 border-b border-white/5 pb-3">
+                            <label className="flex items-center gap-2 cursor-pointer group">
+                              <input 
+                                type="radio" 
+                                name="discordMode"
+                                checked={discordExportOptions.mode === 'current'}
+                                onChange={() => setDiscordExportOptions(prev => ({ ...prev, mode: 'current' }))}
+                                className="w-4 h-4 rounded-full border-white/20 bg-transparent text-primary focus:ring-primary/50"
+                              />
+                              <span className={cn(
+                                "text-[10px] font-bold transition-colors uppercase tracking-widest",
+                                discordExportOptions.mode === 'current' ? "text-primary" : "text-muted-foreground group-hover:text-white"
+                              )}>Current Tournament</span>
+                            </label>
+                            <label className="flex items-center gap-2 cursor-pointer group">
+                              <input 
+                                type="radio" 
+                                name="discordMode"
+                                checked={discordExportOptions.mode === 'overall'}
+                                onChange={() => setDiscordExportOptions(prev => ({ ...prev, mode: 'overall' }))}
+                                className="w-4 h-4 rounded-full border-white/20 bg-transparent text-primary focus:ring-primary/50"
+                              />
+                              <span className={cn(
+                                "text-[10px] font-bold transition-colors uppercase tracking-widest",
+                                discordExportOptions.mode === 'overall' ? "text-primary" : "text-muted-foreground group-hover:text-white"
+                              )}>Overall</span>
+                            </label>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-center gap-4">
+                            <label className="flex items-center gap-2 cursor-pointer group">
+                              <input 
+                                type="checkbox" 
+                                checked={discordExportOptions.includeTop3}
+                                onChange={(e) => setDiscordExportOptions(prev => ({ ...prev, includeTop3: e.target.checked, includeTop10: e.target.checked ? false : prev.includeTop10 }))}
+                                className="w-4 h-4 rounded border-white/20 bg-transparent text-primary focus:ring-primary/50"
+                              />
+                              <span className="text-[10px] font-bold text-muted-foreground group-hover:text-white transition-colors uppercase tracking-widest">Top 3</span>
+                            </label>
+                            <label className="flex items-center gap-2 cursor-pointer group">
+                              <input 
+                                type="checkbox" 
+                                checked={discordExportOptions.includeTop10}
+                                onChange={(e) => setDiscordExportOptions(prev => ({ ...prev, includeTop10: e.target.checked, includeTop3: e.target.checked ? false : prev.includeTop3 }))}
+                                className="w-4 h-4 rounded border-white/20 bg-transparent text-primary focus:ring-primary/50"
+                              />
+                              <span className="text-[10px] font-bold text-muted-foreground group-hover:text-white transition-colors uppercase tracking-widest">Top 10</span>
+                            </label>
+                            {discordExportOptions.mode === 'current' && (
+                              <>
+                                <label className="flex items-center gap-2 cursor-pointer group">
+                                  <input 
+                                    type="checkbox" 
+                                    checked={discordExportOptions.includeTotals}
+                                    onChange={(e) => setDiscordExportOptions(prev => ({ ...prev, includeTotals: e.target.checked }))}
+                                    className="w-4 h-4 rounded border-white/20 bg-transparent text-primary focus:ring-primary/50"
+                                  />
+                                  <span className="text-[10px] font-bold text-muted-foreground group-hover:text-white transition-colors uppercase tracking-widest">Totals</span>
+                                </label>
+                                <label className="flex items-center gap-2 cursor-pointer group">
+                                  <input 
+                                    type="checkbox" 
+                                    checked={discordExportOptions.includeChallongeLink}
+                                    onChange={(e) => setDiscordExportOptions(prev => ({ ...prev, includeChallongeLink: e.target.checked }))}
+                                    className="w-4 h-4 rounded border-white/20 bg-transparent text-primary focus:ring-primary/50"
+                                  />
+                                  <span className="text-[10px] font-bold text-muted-foreground group-hover:text-white transition-colors uppercase tracking-widest">Challonge Link</span>
+                                </label>
+                              </>
+                            )}
+                          </div>
+                        </motion.div>
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>
 
               {/* Ops Tabs */}
               <div className="flex items-center gap-2 md:gap-4 mb-2">
+                {(userProfile?.role === 'admin' || userProfile?.permissions?.can_assign_matches) && (
+                  <button 
+                    onClick={() => setOpsTab('TOURNAMENTS')}
+                    className={cn(
+                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      opsTab === 'TOURNAMENTS' 
+                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
+                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                    )}
+                  >
+                    <Trophy size={18} />
+                    Tournaments
+                  </button>
+                )}
                 {(userProfile?.role === 'admin' || userProfile?.permissions?.can_assign_matches) && (
                   <button 
                     onClick={() => setOpsTab('ASSIGNMENTS')}
@@ -2551,6 +3125,20 @@ function AppContent() {
                     Logged Matches
                   </button>
                 )}
+                {(userProfile?.role === 'admin' || userProfile?.permissions?.can_view_logs) && (
+                  <button 
+                    onClick={() => setOpsTab('STANDINGS')}
+                    className={cn(
+                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      opsTab === 'STANDINGS' 
+                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
+                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                    )}
+                  >
+                    <BarChart3 size={18} />
+                    Standings
+                  </button>
+                )}
                 {(userProfile?.role === 'admin' || userProfile?.permissions?.can_manage_users) && (
                   <button 
                     onClick={() => setOpsTab('USERS')}
@@ -2562,24 +3150,296 @@ function AppContent() {
                     )}
                   >
                     <Users size={18} />
-                    Users
-                  </button>
-                )}
-                {userProfile?.role === 'admin' && (
-                  <button 
-                    onClick={() => setOpsTab('ROLES')}
-                    className={cn(
-                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
-                      opsTab === 'ROLES' 
-                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
-                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
-                    )}
-                  >
-                    <ShieldCheck size={18} />
-                    Custom Roles
+                    Users & Roles
                   </button>
                 )}
               </div>
+
+              {opsTab === 'TOURNAMENTS' && (
+                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  {/* Create Tournament */}
+                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden p-6">
+                    <div className="flex items-center gap-3 mb-6">
+                      <div className="p-2 bg-primary/20 rounded-lg">
+                        <Trophy className="text-primary" size={24} />
+                      </div>
+                      <h3 className="text-xl font-black text-white uppercase tracking-tight">Create New Tournament</h3>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                      <div className="space-y-2">
+                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Tournament Name</label>
+                        <input 
+                          type="text"
+                          value={newTournamentName}
+                          onChange={(e) => setNewTournamentName(e.target.value)}
+                          placeholder="e.g. Summer Slam 2026"
+                          className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Final Stage Type</label>
+                        <select 
+                          value={newTournamentType}
+                          onChange={(e) => setNewTournamentType(e.target.value)}
+                          className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all appearance-none"
+                        >
+                          <option value="single elimination">Single Elimination</option>
+                          <option value="double elimination">Double Elimination</option>
+                          <option value="round robin">Round Robin</option>
+                          <option value="swiss">Swiss</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="mb-6 p-4 bg-background/50 border border-border rounded-2xl">
+                      <label className="flex items-center gap-3 cursor-pointer group">
+                        <div className={cn(
+                          "w-10 h-6 rounded-full transition-all relative",
+                          isTwoStage ? "bg-primary" : "bg-white/10"
+                        )}>
+                          <div className={cn(
+                            "absolute top-1 w-4 h-4 rounded-full bg-white transition-all",
+                            isTwoStage ? "left-5" : "left-1"
+                          )} />
+                        </div>
+                        <input 
+                          type="checkbox" 
+                          className="hidden" 
+                          checked={isTwoStage}
+                          onChange={(e) => setIsTwoStage(e.target.checked)}
+                        />
+                        <span className="text-xs font-black text-white uppercase tracking-widest group-hover:text-primary transition-colors">Enable Two-Stage Tournament (Group Stage)</span>
+                      </label>
+
+                      {isTwoStage && (
+                        <motion.div 
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          className="mt-4 pt-4 border-t border-border grid grid-cols-1 md:grid-cols-3 gap-4"
+                        >
+                          <div className="space-y-2">
+                            <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Group Stage Type</label>
+                            <select 
+                              value={groupStageType}
+                              onChange={(e) => setGroupStageType(e.target.value)}
+                              className="w-full bg-background border border-border rounded-xl px-4 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all appearance-none"
+                            >
+                              <option value="round robin">Round Robin</option>
+                              <option value="single elimination">Single Elimination</option>
+                              <option value="double elimination">Double Elimination</option>
+                              <option value="swiss">Swiss</option>
+                            </select>
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Group Size</label>
+                            <input 
+                              type="number"
+                              min="2"
+                              value={groupStageGroupSize}
+                              onChange={(e) => setGroupStageGroupSize(parseInt(e.target.value))}
+                              className="w-full bg-background border border-border rounded-xl px-4 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all"
+                            />
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Advance Count (per group)</label>
+                            <input 
+                              type="number"
+                              min="1"
+                              value={groupStageAdvanceCount}
+                              onChange={(e) => setGroupStageAdvanceCount(parseInt(e.target.value))}
+                              className="w-full bg-background border border-border rounded-xl px-4 py-2 text-xs text-white focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all"
+                            />
+                          </div>
+                        </motion.div>
+                      )}
+                    </div>
+
+                    <button
+                      onClick={handleCreateTournament}
+                      disabled={isCreatingTournament || !newTournamentName.trim()}
+                      className="w-full bg-primary text-white py-4 rounded-2xl font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-3 shadow-lg shadow-primary/40 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+                    >
+                      {isCreatingTournament ? <RefreshCw className="animate-spin" size={18} /> : <Plus size={18} />}
+                      {isCreatingTournament ? 'Creating...' : 'Create Tournament on Challonge'}
+                    </button>
+                  </div>
+
+                  {/* Current Tournament Management */}
+                  {tournament && (
+                    <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden p-6">
+                      <div className="flex items-center justify-between mb-8">
+                        <div className="flex items-center gap-3">
+                          <div className="p-2 bg-green-500/20 rounded-lg">
+                            <Settings className="text-green-500" size={24} />
+                          </div>
+                          <div>
+                            <h3 className="text-xl font-black text-white uppercase tracking-tight">Manage: {tournament.name}</h3>
+                            <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">Status: {tournament.status}</p>
+                          </div>
+                        </div>
+                        {tournament.status === 'pending' && (
+                          <button
+                            onClick={handleStartTournament}
+                            disabled={isStartingTournament || tournament.participants.length < 2}
+                            className="px-8 py-3 bg-green-500 text-white rounded-full font-black text-xs uppercase tracking-widest transition-all flex items-center gap-3 shadow-lg shadow-green-500/40 hover:bg-green-600 disabled:opacity-50"
+                          >
+                            {isStartingTournament ? <RefreshCw className="animate-spin" size={16} /> : <Play size={16} />}
+                            Start Tournament
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                        {/* Bulk Add */}
+                        <div className="space-y-4">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-black text-white uppercase tracking-widest flex items-center gap-2">
+                              <UserPlus size={16} className="text-primary" />
+                              Bulk Add Participants
+                            </h4>
+                            <button
+                              onClick={handleBulkAddParticipants}
+                              disabled={isAddingParticipants || !bulkParticipantsInput.trim()}
+                              className="px-4 py-2 bg-primary/10 text-primary border border-primary/20 rounded-full font-black text-[10px] uppercase tracking-widest hover:bg-primary/20 transition-all disabled:opacity-50"
+                            >
+                              {isAddingParticipants ? 'Adding...' : 'Add All'}
+                            </button>
+                          </div>
+                          <textarea
+                            value={bulkParticipantsInput}
+                            onChange={(e) => setBulkParticipantsInput(e.target.value)}
+                            placeholder="Enter names here...&#10;Player One&#10;Player Two"
+                            className="w-full h-48 bg-background border border-border rounded-2xl p-4 text-sm text-white placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all resize-none"
+                          />
+                        </div>
+
+                        {/* Clash Integration */}
+                        <div className="space-y-4">
+                          <div className="flex items-center justify-between">
+                            <h4 className="text-xs font-black text-white uppercase tracking-widest flex items-center gap-2">
+                              <Layout size={16} className="text-blue-400" />
+                              Clash Sync
+                            </h4>
+                            <div className="flex gap-2">
+                              <button
+                                onClick={fetchWpPlayers}
+                                disabled={isFetchingWp}
+                                className="p-2 bg-background border border-border rounded-lg text-blue-400 hover:border-blue-400/30 transition-all disabled:opacity-50"
+                                title="Fetch Players"
+                              >
+                                <RefreshCw className={cn(isFetchingWp && "animate-spin")} size={16} />
+                              </button>
+                              {tournament.status === 'completed' && (
+                                <button
+                                  onClick={syncToClash}
+                                  disabled={isSyncingToWp}
+                                  className="px-4 py-2 bg-green-500/10 text-green-500 border border-green-500/20 rounded-full font-black text-[10px] uppercase tracking-widest hover:bg-green-500/20 transition-all flex items-center gap-2"
+                                >
+                                  {isSyncingToWp ? <RefreshCw size={12} className="animate-spin" /> : <Send size={12} />}
+                                  Sync Results to Site
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="bg-background border border-border rounded-2xl overflow-hidden">
+                            <div className="p-4 border-b border-border space-y-4 bg-white/5">
+                              <div className="flex items-center justify-between">
+                                <span className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Available Clash Players</span>
+                                <button
+                                  onClick={bulkAddWpPlayers}
+                                  disabled={isSyncing || selectedWpPlayers.length === 0}
+                                  className="px-3 py-1 bg-primary text-white rounded-full font-black text-[10px] uppercase tracking-widest transition-all disabled:opacity-50"
+                                >
+                                  Add Selected ({selectedWpPlayers.length})
+                                </button>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-4">
+                                <div className="space-y-1.5">
+                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">League</label>
+                                  <select
+                                    value={selectedLeagueId}
+                                    onChange={(e) => setSelectedLeagueId(e.target.value)}
+                                    className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                                  >
+                                    <option value="">Select League</option>
+                                    {(Array.isArray(wpLeagues) ? wpLeagues : []).map(l => (
+                                      <option key={l.id} value={l.id}>{l.name}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="space-y-1.5">
+                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Season</label>
+                                  <select
+                                    value={selectedSeasonId}
+                                    onChange={(e) => setSelectedSeasonId(e.target.value)}
+                                    className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                                  >
+                                    <option value="">Select Season</option>
+                                    {(Array.isArray(wpSeasons) ? wpSeasons : []).map(s => (
+                                      <option key={s.id} value={s.id}>{s.name}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="h-48 overflow-y-auto p-4 grid grid-cols-2 gap-2">
+                              {(Array.isArray(wpPlayers) ? wpPlayers : []).map(p => (
+                                <label key={p.id} className={cn(
+                                  "flex items-center gap-2 p-2 rounded-lg cursor-pointer transition-all border",
+                                  selectedWpPlayers.includes(p.id)
+                                    ? "bg-primary/10 border-primary"
+                                    : "bg-card border-border hover:border-primary/30"
+                                )}>
+                                  <input
+                                    type="checkbox"
+                                    checked={selectedWpPlayers.includes(p.id)}
+                                    onChange={(e) => {
+                                      if (e.target.checked) setSelectedWpPlayers([...selectedWpPlayers, p.id]);
+                                      else setSelectedWpPlayers(selectedWpPlayers.filter(id => id !== p.id));
+                                    }}
+                                    className="w-3 h-3 rounded border-border text-primary focus:ring-primary bg-card"
+                                  />
+                                  <span className="text-[8px] font-black text-white uppercase tracking-tight truncate">{p.name}</span>
+                                </label>
+                              ))}
+                              {(!Array.isArray(wpPlayers) || wpPlayers.length === 0) && (
+                                <p className="col-span-2 text-center py-8 text-[10px] text-muted-foreground font-bold uppercase tracking-widest">
+                                  No players fetched yet
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {unlinkedPlayers.length > 0 && (
+                            <div className="p-4 bg-yellow-500/5 border border-yellow-500/20 rounded-2xl">
+                              <div className="flex items-center gap-2 mb-2">
+                                <AlertCircle className="text-yellow-500" size={14} />
+                                <span className="text-[8px] font-black text-yellow-500 uppercase tracking-widest">Unlinked Players ({unlinkedPlayers.length})</span>
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                {unlinkedPlayers.slice(0, 3).map(p => (
+                                  <button
+                                    key={p.id}
+                                    onClick={() => createWpPlayer(p.name)}
+                                    className="px-2 py-1 bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 rounded-lg font-black text-[8px] uppercase tracking-widest hover:bg-yellow-500/20 transition-all"
+                                  >
+                                    + {p.name}
+                                  </button>
+                                ))}
+                                {unlinkedPlayers.length > 3 && (
+                                  <span className="text-[8px] font-bold text-muted-foreground">+{unlinkedPlayers.length - 3} more</span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {opsTab === 'ASSIGNMENTS' ? (
                 <div className="space-y-8">
@@ -2759,8 +3619,309 @@ function AppContent() {
                     </div>
                   </div>
                 </div>
+              ) : opsTab === 'STANDINGS' ? (
+                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                    <div className="p-6 border-b border-border flex flex-col lg:flex-row justify-between items-start lg:items-center gap-6">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-6 w-full lg:w-auto">
+                        <div className="flex flex-col gap-1">
+                          <div className="flex items-center gap-3">
+                            <div className="p-2 bg-primary/20 rounded-lg">
+                              <Trophy className="text-yellow-400" size={20} />
+                            </div>
+                            <h3 className="text-xl font-black text-white uppercase tracking-tight">Player Standings</h3>
+                          </div>
+                          <a 
+                            href="https://clash.co.nz/stats" 
+                            target="_blank" 
+                            rel="noopener noreferrer"
+                            className="text-[10px] font-black text-primary hover:text-primary/80 transition-colors flex items-center gap-1 uppercase tracking-widest ml-11"
+                          >
+                            Official Site <ExternalLink size={10} />
+                          </a>
+                        </div>
+
+                        <div className="relative flex-1 sm:flex-none">
+                          {standingsFilterType === 'TOURNAMENT' ? (
+                            <select 
+                              value={standingsTournamentId}
+                              onChange={(e) => setStandingsTournamentId(e.target.value)}
+                              className="w-full sm:w-[240px] bg-background border border-border text-white text-[10px] font-bold uppercase tracking-widest px-4 py-2.5 rounded-xl outline-none focus:border-primary transition-all appearance-none pr-10"
+                            >
+                              <option value="">All Tournaments</option>
+                              {allTournaments.map(t => (
+                                <option key={t.id} value={t.id}>{t.name}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <div className="flex gap-2">
+                              <select 
+                                value={selectedWpTableId || ''}
+                                onChange={(e) => setSelectedWpTableId(Number(e.target.value))}
+                                className="w-full sm:w-[240px] bg-background border border-border text-white text-[10px] font-bold uppercase tracking-widest px-4 py-2.5 rounded-xl outline-none focus:border-primary transition-all appearance-none pr-10"
+                              >
+                                <option value="" disabled>Select League Table</option>
+                                {(Array.isArray(wpTables) ? wpTables : []).map(t => (
+                                  <option key={t.id} value={t.id}>{t.name}</option>
+                                ))}
+                              </select>
+                              <select 
+                                value={selectedPlayerListId}
+                                onChange={(e) => setSelectedPlayerListId(e.target.value)}
+                                className="w-full sm:w-[240px] bg-background border border-border text-white text-[10px] font-bold uppercase tracking-widest px-4 py-2.5 rounded-xl outline-none focus:border-primary transition-all appearance-none pr-10"
+                              >
+                                <option value="" disabled>Select Player List</option>
+                                {(Array.isArray(wpPlayerLists) ? wpPlayerLists : []).map(l => (
+                                  <option key={l.id} value={l.id}>{l.title?.rendered || l.name || 'Unnamed List'}</option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                          <ChevronRight className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground rotate-90 pointer-events-none" size={14} />
+                        </div>
+                      </div>
+                      
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto">
+                        {standingsFilterType === 'PLAYER_LIST' && (
+                          <button
+                            onClick={fetchWpTables}
+                            disabled={isFetchingWpTables}
+                            className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-border rounded-xl text-[10px] font-black text-muted-foreground hover:text-white hover:border-white/20 transition-all uppercase tracking-widest disabled:opacity-50"
+                          >
+                            <RefreshCw size={14} className={cn("text-green-400", isFetchingWpTables && "animate-spin")} />
+                            Refresh
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setShowStatsLegend(!showStatsLegend)}
+                          className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-border rounded-xl text-[10px] font-black text-muted-foreground hover:text-white hover:border-white/20 transition-all uppercase tracking-widest"
+                        >
+                          <Info size={14} className="text-blue-400" />
+                          Stats Info
+                        </button>
+
+                        <div className="flex bg-background border border-border p-1 rounded-xl self-start sm:self-auto">
+                          <button 
+                            onClick={() => setStandingsFilterType('TOURNAMENT')}
+                            className={cn(
+                              "px-4 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all",
+                              standingsFilterType === 'TOURNAMENT' ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-white"
+                            )}
+                          >
+                            Tournament
+                          </button>
+                          <button 
+                            onClick={() => setStandingsFilterType('PLAYER_LIST')}
+                            className={cn(
+                              "px-4 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-widest transition-all",
+                              standingsFilterType === 'PLAYER_LIST' ? "bg-primary text-white shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-white"
+                            )}
+                          >
+                            Clash Site
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="p-6 border-b border-border bg-white/5 flex flex-wrap gap-4">
+                    </div>
+
+                    {showStatsLegend && (
+                      <div className="p-6 bg-blue-500/5 border-b border-border animate-in fade-in slide-in-from-top-2">
+                        <div className="mb-4 flex items-center justify-between">
+                          <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-[0.2em]">Win Conditions (WCON) Legend</h4>
+                          <p className="text-[10px] font-bold text-muted-foreground italic uppercase tracking-widest">Note: /E = Average per event</p>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-6">
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest">EXT - Extreme Finish</p>
+                            <p className="text-xs text-muted-foreground leading-relaxed">When a player scores <span className="text-white font-bold">3 points</span> after their opponents Beyblade enter the extreme zone.</p>
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-black text-purple-400 uppercase tracking-widest">OVR - Over Finish</p>
+                            <p className="text-xs text-muted-foreground leading-relaxed">Scores <span className="text-white font-bold">2 points</span> when their opponents bey enters one of the over pockets.</p>
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-black text-orange-400 uppercase tracking-widest">BUR - Burst</p>
+                            <p className="text-xs text-muted-foreground leading-relaxed">Awards <span className="text-white font-bold">2 points</span> when the opponents Beyblade parts <span className="italic text-white/80">*separate*</span>.</p>
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">SPN - Spin Finish</p>
+                            <p className="text-xs text-muted-foreground leading-relaxed">Scores <span className="text-white font-bold">1 point</span> to players for being the last Beyblade spinning (or surviving).</p>
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-[10px] font-black text-pink-400 uppercase tracking-widest">PEN (Penalty)</p>
+                            <p className="text-xs text-muted-foreground leading-relaxed">Is when a point is conceded due to a foul.</p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-background text-[10px] uppercase tracking-widest text-muted-foreground font-bold">
+                            <th className="px-8 py-5">Player</th>
+                            {standingsFilterType === 'TOURNAMENT' ? (
+                              <>
+                                <th className="px-8 py-5">Record</th>
+                                <th className="px-8 py-5">EXT</th>
+                                <th className="px-8 py-5">OVR</th>
+                                <th className="px-8 py-5">BUR</th>
+                                <th className="px-8 py-5">SPN</th>
+                                <th className="px-8 py-5">PEN</th>
+                                <th className="px-8 py-5 text-right">Points</th>
+                              </>
+                            ) : (
+                              <>
+                                <th className="px-8 py-5">P</th>
+                                <th className="px-8 py-5">W</th>
+                                <th className="px-8 py-5">L</th>
+                                <th className="px-8 py-5">EXT/E</th>
+                                <th className="px-8 py-5">OVR/E</th>
+                                <th className="px-8 py-5">BUR/E</th>
+                                <th className="px-8 py-5">SPN/E</th>
+                                <th className="px-8 py-5">PP/E</th>
+                                <th className="px-8 py-5 text-right">PTS</th>
+                              </>
+                            )}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {standingsFilterType === 'TOURNAMENT' ? (
+                            getStandings(
+                              matchLogs, 
+                              standingsTournamentId 
+                                ? allTournaments.find(t => String(t.id) === standingsTournamentId)?.participants || []
+                                : Array.from(new Set(allTournaments.flatMap(t => t.participants).map(p => p.id))).map(id => allTournaments.flatMap(t => t.participants).find(p => p.id === id)!),
+                              standingsTournamentId,
+                              allTournaments.find(t => String(t.id) === standingsTournamentId)?.matches || allTournaments.flatMap(t => t.matches)
+                            ).map((p, idx) => (
+                              <tr key={idx} className="hover:bg-card/30 transition-colors">
+                                <td className="px-8 py-6">
+                                  <div className="flex items-center gap-3">
+                                    <span className="text-xs font-black text-muted-foreground/50 w-4">#{idx + 1}</span>
+                                    <span className="text-lg font-black text-white">{p.name}</span>
+                                  </div>
+                                </td>
+                                <td className="px-8 py-6">
+                                  <span className="text-sm font-black text-primary">{p.wins}W - {p.losses}L</span>
+                                </td>
+                                <td className="px-8 py-6 text-sm font-bold text-blue-400">{p.ext}</td>
+                                <td className="px-8 py-6 text-sm font-bold text-blue-400">{p.ovr}</td>
+                                <td className="px-8 py-6 text-sm font-bold text-blue-400">{p.bur}</td>
+                                <td className="px-8 py-6 text-sm font-bold text-blue-400">{p.spn}</td>
+                                <td className="px-8 py-6 text-sm font-bold text-orange-400">{p.pen}</td>
+                                <td className="px-8 py-6 text-right">
+                                  <span className="text-lg font-black text-white tabular-nums">{p.points}</span>
+                                </td>
+                              </tr>
+                            ))
+                          ) : (
+                            (() => {
+                              const data = playerListData?.data;
+
+                              if (!data || Object.keys(data).length === 0) return (
+                                <tr>
+                                  <td colSpan={10} className="px-8 py-20 text-center">
+                                    <div className="flex flex-col items-center gap-4">
+                                      <div className="w-16 h-16 bg-white/5 rounded-full flex items-center justify-center">
+                                        <ShieldAlert className="text-muted-foreground/30" size={32} />
+                                      </div>
+                                      <div className="space-y-1">
+                                        <p className="text-sm font-black text-white uppercase tracking-widest">No data found</p>
+                                        <p className="text-xs text-muted-foreground italic">
+                                          {isFetchingListData ? 'Fetching rankings...' : 'Select a player list to view the latest site rankings.'}
+                                        </p>
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                              
+                              return Object.entries(data)
+                                .filter(([_, stats]: [string, any]) => {
+                                  const name = (stats.name || stats.title || "").trim().toLowerCase();
+                                  const points = String(stats.pts || stats.clashpoints || "").trim().toLowerCase();
+                                  // Filter out header row if it contains "Player" as name or "Clash Points" as points
+                                  return name !== "player" && points !== "clash points";
+                                })
+                                .sort(([, a]: [string, any], [, b]: [string, any]) => {
+                                  const ptsA = Number(a.pts || a.clashpoints || 0);
+                                  const ptsB = Number(b.pts || b.clashpoints || 0);
+                                  if (ptsB !== ptsA) return ptsB - ptsA;
+
+                                  const wA = Number(a.w || 0);
+                                  const wB = Number(b.w || 0);
+                                  if (wB !== wA) return wB - wA;
+
+                                  const extA = Number(a.extfin || a.extfin_avg || a.ext || a.ext_avg || 0);
+                                  const extB = Number(b.extfin || b.extfin_avg || b.ext || b.ext_avg || 0);
+                                  if (extB !== extA) return extB - extA;
+
+                                  const ovrA = Number(a.ovrfin || a.ovrfin_avg || a.ovr || a.ovr_avg || 0);
+                                  const ovrB = Number(b.ovrfin || b.ovrfin_avg || b.ovr || b.ovr_avg || 0);
+                                  if (ovrB !== ovrA) return ovrB - ovrA;
+
+                                  const burA = Number(a.burfin || a.burfin_avg || a.bur || a.bur_avg || 0);
+                                  const burB = Number(b.burfin || b.burfin_avg || b.bur || b.bur_avg || 0);
+                                  if (burB !== burA) return burB - burA;
+
+                                  const spnA = Number(a.spinfin || a.spinfin_avg || a.spn || a.spn_avg || 0);
+                                  const spnB = Number(b.spinfin || b.spinfin_avg || b.spn || b.spn_avg || 0);
+                                  if (spnB !== spnA) return spnB - spnA;
+
+                                  const penA = Number(a.pp || a.pp_avg || a.pen || a.pen_avg || 0);
+                                  const penB = Number(b.pp || b.pp_avg || b.pen || b.pen_avg || 0);
+                                  return penA - penB;
+                                })
+                                .map(([playerId, stats]: [string, any], idx) => (
+                                <tr key={playerId} className="hover:bg-card/30 transition-colors">
+                                  <td className="px-8 py-6">
+                                    <div className="flex items-center gap-3">
+                                      <span className="text-xs font-black text-muted-foreground/50 w-4">#{idx + 1}</span>
+                                      <span className="text-lg font-black text-white">{stats.name || stats.title || `Player ${playerId}`}</span>
+                                    </div>
+                                  </td>
+                                  <td className="px-8 py-6">
+                                    <span className="text-sm font-bold text-muted-foreground">{stats.p || stats.eventsattended || 0}</span>
+                                  </td>
+                                  <td className="px-8 py-6">
+                                    <span className="text-sm font-bold text-green-400">{stats.w || 0}</span>
+                                  </td>
+                                  <td className="px-8 py-6">
+                                    <span className="text-sm font-bold text-red-400">{stats.l || 0}</span>
+                                  </td>
+                                  <td className="px-8 py-6">
+                                    <span className="text-sm font-bold text-blue-400">{stats.extfin || stats.extfin_avg || stats.ext || stats.ext_avg || 0}</span>
+                                  </td>
+                                  <td className="px-8 py-6">
+                                    <span className="text-sm font-bold text-purple-400">{stats.ovrfin || stats.ovrfin_avg || stats.ovr || stats.ovr_avg || 0}</span>
+                                  </td>
+                                  <td className="px-8 py-6">
+                                    <span className="text-sm font-bold text-orange-400">{stats.burfin || stats.burfin_avg || stats.bur || stats.bur_avg || 0}</span>
+                                  </td>
+                                  <td className="px-8 py-6">
+                                    <span className="text-sm font-bold text-indigo-400">{stats.spinfin || stats.spinfin_avg || stats.spn || stats.spn_avg || 0}</span>
+                                  </td>
+                                  <td className="px-8 py-6">
+                                    <span className="text-sm font-bold text-pink-400">{stats.pp || stats.pp_avg || stats.pen || stats.pen_avg || 0}</span>
+                                  </td>
+                                  <td className="px-8 py-6 text-right">
+                                    <span className="text-lg font-black text-white tabular-nums">{stats.pts || stats.clashpoints || 0}</span>
+                                  </td>
+                                </tr>
+                              ));
+                            })()
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
               ) : opsTab === 'USERS' ? (
-                <div className="space-y-8">
+                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  {/* User Management */}
                   <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
                     <div className="p-6 border-b border-border flex justify-between items-center">
                       <div className="flex items-center gap-3">
@@ -2823,91 +3984,92 @@ function AppContent() {
                       ))}
                     </div>
                   </div>
-                </div>
-              ) : opsTab === 'ROLES' ? (
-                <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
-                  <div className="p-6 border-b border-border flex justify-between items-center">
-                    <div className="flex items-center gap-3">
-                      <div className="p-2 bg-primary/20 rounded-lg">
-                        <ShieldCheck className="text-yellow-400" size={24} />
+
+                  {/* Custom Roles */}
+                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                    <div className="p-6 border-b border-border flex justify-between items-center">
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 bg-primary/20 rounded-lg">
+                          <ShieldCheck className="text-yellow-400" size={24} />
+                        </div>
+                        <h3 className="text-xl font-black text-white uppercase tracking-tight">Custom Roles</h3>
                       </div>
-                      <h3 className="text-xl font-black text-white uppercase tracking-tight">Custom Roles</h3>
+                      <button 
+                        onClick={() => {
+                          setEditingRole(null);
+                          setNewRoleForm({ 
+                            name: '', 
+                            description: '', 
+                            permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: false } 
+                          });
+                          setIsRoleModalOpen(true);
+                        }}
+                        className="bg-primary hover:bg-primary/80 text-white px-6 py-2 rounded-xl font-black text-xs uppercase tracking-widest transition-all flex items-center gap-2 shadow-lg shadow-primary/40"
+                      >
+                        <Plus size={16} />
+                        Create Role
+                      </button>
                     </div>
-                    <button 
-                      onClick={() => {
-                        setEditingRole(null);
-                        setNewRoleForm({ 
-                          name: '', 
-                          description: '', 
-                          permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: false } 
-                        });
-                        setIsRoleModalOpen(true);
-                      }}
-                      className="bg-primary hover:bg-primary/80 text-white px-6 py-2 rounded-xl font-black text-xs uppercase tracking-widest transition-all flex items-center gap-2 shadow-lg shadow-primary/40"
-                    >
-                      <Plus size={16} />
-                      Create Role
-                    </button>
-                  </div>
-                  
-                  <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                    {customRoles.map(role => (
-                      <div key={role.id} className="bg-background/50 border border-border rounded-2xl p-6 hover:border-primary/30 transition-all group">
-                        <div className="flex justify-between items-start mb-4">
-                          <h4 className="text-lg font-black text-white uppercase tracking-tight">{role.name}</h4>
-                          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <button 
-                              onClick={() => {
-                                setEditingRole(role);
-                                setNewRoleForm({
-                                  name: role.name,
-                                  description: role.description,
-                                  permissions: role.permissions
-                                });
-                                setIsRoleModalOpen(true);
-                              }}
-                              className="p-2 hover:bg-primary/20 text-muted-foreground hover:text-primary rounded-lg transition-colors"
-                            >
-                              <Edit size={14} />
-                            </button>
-                            <button 
-                              onClick={() => handleDeleteRole(role.id)}
-                              className="p-2 hover:bg-red-500/20 text-muted-foreground hover:text-red-500 rounded-lg transition-colors"
-                            >
-                              <Trash2 size={14} />
-                            </button>
+                    
+                    <div className="p-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {customRoles.map(role => (
+                        <div key={role.id} className="bg-background/50 border border-border rounded-2xl p-6 hover:border-primary/30 transition-all group">
+                          <div className="flex justify-between items-start mb-4">
+                            <h4 className="text-lg font-black text-white uppercase tracking-tight">{role.name}</h4>
+                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                              <button 
+                                onClick={() => {
+                                  setEditingRole(role);
+                                  setNewRoleForm({
+                                    name: role.name,
+                                    description: role.description,
+                                    permissions: role.permissions
+                                  });
+                                  setIsRoleModalOpen(true);
+                                }}
+                                className="p-2 hover:bg-primary/20 text-muted-foreground hover:text-primary rounded-lg transition-colors"
+                              >
+                                <Edit size={14} />
+                              </button>
+                              <button 
+                                onClick={() => handleDeleteRole(role.id)}
+                                className="p-2 hover:bg-red-500/20 text-muted-foreground hover:text-red-500 rounded-lg transition-colors"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </div>
+                          <p className="text-sm text-muted-foreground mb-6 line-clamp-2">{role.description || 'No description provided.'}</p>
+                          
+                          <div className="space-y-2">
+                            <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2">Permissions</p>
+                            <div className="flex flex-wrap gap-2">
+                              {role.permissions.can_manage_users && (
+                                <span className="px-2 py-1 bg-blue-500/10 text-blue-400 text-[9px] font-bold rounded uppercase tracking-wider">Users</span>
+                              )}
+                              {role.permissions.can_assign_matches && (
+                                <span className="px-2 py-1 bg-green-500/10 text-green-400 text-[9px] font-bold rounded uppercase tracking-wider">Matches</span>
+                              )}
+                              {role.permissions.can_view_logs && (
+                                <span className="px-2 py-1 bg-purple-500/10 text-purple-400 text-[9px] font-bold rounded uppercase tracking-wider">Logs</span>
+                              )}
+                              {role.permissions.can_ref_matches && (
+                                <span className="px-2 py-1 bg-orange-500/10 text-orange-400 text-[9px] font-bold rounded uppercase tracking-wider">Ref Matches</span>
+                              )}
+                              {!role.permissions.can_manage_users && !role.permissions.can_assign_matches && !role.permissions.can_view_logs && !role.permissions.can_ref_matches && (
+                                <span className="text-[9px] text-muted-foreground italic">No special permissions</span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                        <p className="text-sm text-muted-foreground mb-6 line-clamp-2">{role.description || 'No description provided.'}</p>
-                        
-                        <div className="space-y-2">
-                          <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2">Permissions</p>
-                          <div className="flex flex-wrap gap-2">
-                            {role.permissions.can_manage_users && (
-                              <span className="px-2 py-1 bg-blue-500/10 text-blue-400 text-[9px] font-bold rounded uppercase tracking-wider">Users</span>
-                            )}
-                            {role.permissions.can_assign_matches && (
-                              <span className="px-2 py-1 bg-green-500/10 text-green-400 text-[9px] font-bold rounded uppercase tracking-wider">Matches</span>
-                            )}
-                            {role.permissions.can_view_logs && (
-                              <span className="px-2 py-1 bg-purple-500/10 text-purple-400 text-[9px] font-bold rounded uppercase tracking-wider">Logs</span>
-                            )}
-                            {role.permissions.can_ref_matches && (
-                              <span className="px-2 py-1 bg-orange-500/10 text-orange-400 text-[9px] font-bold rounded uppercase tracking-wider">Ref Matches</span>
-                            )}
-                            {!role.permissions.can_manage_users && !role.permissions.can_assign_matches && !role.permissions.can_view_logs && !role.permissions.can_ref_matches && (
-                              <span className="text-[9px] text-muted-foreground italic">No special permissions</span>
-                            )}
-                          </div>
+                      ))}
+                      {customRoles.length === 0 && (
+                        <div className="col-span-full py-12 flex flex-col items-center justify-center text-muted-foreground">
+                          <ShieldCheck size={48} className="mb-4 opacity-10" />
+                          <p className="font-bold uppercase tracking-widest text-xs">No custom roles defined</p>
                         </div>
-                      </div>
-                    ))}
-                    {customRoles.length === 0 && (
-                      <div className="col-span-full py-12 flex flex-col items-center justify-center text-muted-foreground">
-                        <ShieldCheck size={48} className="mb-4 opacity-10" />
-                        <p className="font-bold uppercase tracking-widest text-xs">No custom roles defined</p>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -3302,6 +4464,49 @@ function AppContent() {
                     >
                       <Check size={18} />
                       {editingRole ? 'Update Role' : 'Create Role'}
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+
+          {showDiscordConfirm && (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+              <motion.div 
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setShowDiscordConfirm(false)}
+                className="absolute inset-0 bg-background/80 backdrop-blur-sm"
+              />
+              <motion.div 
+                initial={{ scale: 0.9, opacity: 0, y: 20 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.9, opacity: 0, y: 20 }}
+                className="relative bg-card border border-border rounded-[32px] p-8 w-full max-w-md shadow-2xl"
+              >
+                <div className="flex flex-col items-center text-center">
+                  <div className="w-16 h-16 bg-primary/10 rounded-2xl flex items-center justify-center mb-6">
+                    <LayoutDashboard className="text-primary" size={32} />
+                  </div>
+                  <h3 className="text-2xl font-black text-white mb-2 uppercase tracking-tight">Confirm Post</h3>
+                  <p className="text-muted-foreground mb-8 text-sm">
+                    Are you sure you want to post the <span className="text-white font-bold">{discordExportOptions.mode === 'current' ? 'Current Tournament' : 'Overall Standings'}</span> to Discord?
+                  </p>
+                  
+                  <div className="flex gap-3 w-full">
+                    <button 
+                      onClick={() => setShowDiscordConfirm(false)}
+                      className="flex-1 bg-background hover:bg-card border border-border text-white px-6 py-3 rounded-xl font-bold transition-all"
+                    >
+                      Cancel
+                    </button>
+                    <button 
+                      onClick={confirmPostToDiscord}
+                      className="flex-1 bg-primary hover:bg-primary/80 text-white px-6 py-3 rounded-xl font-bold transition-all flex items-center justify-center gap-2"
+                    >
+                      Post Now
                     </button>
                   </div>
                 </div>
