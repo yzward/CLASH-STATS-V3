@@ -43,7 +43,8 @@ import {
   MessageSquare,
   Play,
   ExternalLink,
-  Info
+  Info,
+  FileSpreadsheet
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
@@ -161,9 +162,11 @@ function AppContent() {
   const [showStatsLegend, setShowStatsLegend] = useState(false);
   const [wpLeagues, setWpLeagues] = useState<any[]>([]);
   const [wpSeasons, setWpSeasons] = useState<any[]>([]);
+  const [wpEvents, setWpEvents] = useState<any[]>([]);
   const [wpPlayerLists, setWpPlayerLists] = useState<any[]>([]);
   const [selectedLeagueId, setSelectedLeagueId] = useState<string>('');
   const [selectedSeasonId, setSelectedSeasonId] = useState<string>('');
+  const [selectedEventId, setSelectedEventId] = useState<string>('');
   const [selectedPlayerListId, setSelectedPlayerListId] = useState<string>('560');
   const [playerListData, setPlayerListData] = useState<any>(null);
   const [isFetchingListData, setIsFetchingListData] = useState(false);
@@ -331,21 +334,98 @@ function AppContent() {
     });
   };
 
-  const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    
+    setIsParsingExcel(true);
+    const allData: any[] = [];
+    
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const data = await new Promise<any[]>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = (evt) => {
+            try {
+              const arrayBuffer = evt.target?.result as ArrayBuffer;
+              const data = new Uint8Array(arrayBuffer);
+              const wb = XLSX.read(data, { type: 'array' });
+              
+              let combined: any[] = [];
+              wb.SheetNames.forEach(sheetName => {
+                const ws = wb.Sheets[sheetName];
+                const sheetData = XLSX.utils.sheet_to_json(ws);
+                if (Array.isArray(sheetData)) {
+                  combined = [...combined, ...sheetData];
+                }
+              });
+              resolve(combined);
+            } catch (err) {
+              reject(err);
+            }
+          };
+          reader.onerror = () => reject(new Error('File reading failed'));
+          reader.readAsArrayBuffer(file);
+        });
+        allData.push(...data);
+      }
+      
+      setBulkUploadData(prev => [...prev, ...allData]);
+      if (files.length > 0) setBulkUploadFile(files[0]);
+      toast.success(`Loaded ${files.length} files with ${allData.length} records total.`);
+    } catch (error) {
+      console.error('Excel Parsing Error:', error);
+      toast.error('Failed to parse one or more files');
+    } finally {
+      setIsParsingExcel(false);
+      e.target.value = ''; // Reset to allow re-uploading same file
+    }
+  };
+
+  const handleParticipantExcelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setBulkUploadFile(file);
     
+    setIsParsingExcel(true);
     const reader = new FileReader();
     reader.onload = (evt) => {
-      const bstr = evt.target?.result;
-      const wb = XLSX.read(bstr, { type: 'binary' });
-      const wsname = wb.SheetNames[0];
-      const ws = wb.Sheets[wsname];
-      const data = XLSX.utils.sheet_to_json(ws);
-      setBulkUploadData(data);
+      try {
+        const arrayBuffer = evt.target?.result as ArrayBuffer;
+        const data = new Uint8Array(arrayBuffer);
+        const wb = XLSX.read(data, { type: 'array' });
+        
+        let names: string[] = [];
+        wb.SheetNames.forEach(sheetName => {
+          const ws = wb.Sheets[sheetName];
+          const sheetData = XLSX.utils.sheet_to_json(ws);
+          if (Array.isArray(sheetData)) {
+            sheetData.forEach((row: any) => {
+              const name = row.Player || row.Name || row.player || row.name || Object.values(row)[0];
+              if (name && typeof name === 'string') {
+                names.push(name.trim());
+              }
+            });
+          }
+        });
+        
+        const currentNames = bulkParticipantsInput.split('\n').map(n => n.trim()).filter(Boolean);
+        const combined = Array.from(new Set([...currentNames, ...names])).join('\n');
+        setBulkParticipantsInput(combined);
+        toast.success(`Extracted ${names.length} names from Excel.`);
+      } catch (error) {
+        console.error('Participant Excel Error:', error);
+        toast.error('Failed to parse participant file');
+      } finally {
+        setIsParsingExcel(false);
+        e.target.value = '';
+      }
     };
-    reader.readAsBinaryString(file);
+    reader.onerror = () => {
+      setIsParsingExcel(false);
+      toast.error('Failed to read file');
+    };
+    reader.readAsArrayBuffer(file);
   };
 
   const handleAiMatch = async () => {
@@ -454,7 +534,8 @@ function AppContent() {
           eventName,
           data: processedData,
           leagueId: selectedLeagueId,
-          seasonId: selectedSeasonId
+          seasonId: selectedSeasonId,
+          eventId: selectedEventId
         })
       }, 'wordpress');
 
@@ -463,6 +544,8 @@ function AppContent() {
       setBulkUploadData([]);
       setBulkUploadFile(null);
       setAiMatches({});
+      setSelectedEventId('');
+      fetchWpEvents(); // Refresh events list
     } catch (error) {
       console.error('Bulk Sync Error:', error);
       toast.error('Bulk sync failed');
@@ -1106,6 +1189,24 @@ function AppContent() {
     }
   };
 
+  const fetchWpEvents = async () => {
+    try {
+      const response = await loggedFetch('/api/wordpress/events', undefined, 'wordpress');
+      if (response.ok) {
+        const data = await response.json();
+        if (Array.isArray(data)) {
+          setWpEvents(data);
+        } else {
+          console.error('WordPress Events data is not an array:', data);
+          setWpEvents([]);
+        }
+      }
+    } catch (error) {
+      console.error('Failed to fetch events:', error);
+      setWpEvents([]);
+    }
+  };
+
   const fetchWpPlayerLists = async () => {
     try {
       const response = await loggedFetch('/api/wordpress/player-lists', undefined, 'wordpress');
@@ -1143,6 +1244,7 @@ function AppContent() {
     if (opsTab === 'STANDINGS' || opsTab === 'LEGACY_SCAN') {
       fetchWpLeagues();
       fetchWpSeasons();
+      fetchWpEvents();
       fetchWpPlayerLists();
       if (selectedPlayerListId && opsTab === 'STANDINGS') {
         fetchPlayerListData(selectedPlayerListId);
@@ -4140,13 +4242,27 @@ function AppContent() {
                               <UserPlus size={16} className="text-primary" />
                               Bulk Add Participants
                             </h4>
-                            <button
-                              onClick={handleBulkAddParticipants}
-                              disabled={isAddingParticipants || !bulkParticipantsInput.trim()}
-                              className="px-4 py-2 bg-primary/10 text-primary border border-primary/20 rounded-full font-black text-[10px] uppercase tracking-widest hover:bg-primary/20 transition-all disabled:opacity-50"
-                            >
-                              {isAddingParticipants ? 'Adding...' : 'Add All'}
-                            </button>
+                            <div className="flex items-center gap-2">
+                              <div className="relative">
+                                <input 
+                                  type="file"
+                                  accept=".xlsx, .xls, .csv"
+                                  onChange={handleParticipantExcelUpload}
+                                  className="absolute inset-0 opacity-0 cursor-pointer z-10"
+                                />
+                                <button className="px-4 py-2 bg-blue-500/10 text-blue-400 border border-blue-500/20 rounded-full font-black text-[10px] uppercase tracking-widest hover:bg-blue-500/20 transition-all flex items-center gap-2">
+                                  {isParsingExcel ? <RefreshCw className="animate-spin" size={12} /> : <FileSpreadsheet size={12} />}
+                                  Upload Excel
+                                </button>
+                              </div>
+                              <button
+                                onClick={handleBulkAddParticipants}
+                                disabled={isAddingParticipants || !bulkParticipantsInput.trim()}
+                                className="px-4 py-2 bg-primary/10 text-primary border border-primary/20 rounded-full font-black text-[10px] uppercase tracking-widest hover:bg-primary/20 transition-all disabled:opacity-50"
+                              >
+                                {isAddingParticipants ? 'Adding...' : 'Add All'}
+                              </button>
+                            </div>
                           </div>
                           <textarea
                             value={bulkParticipantsInput}
@@ -4799,18 +4915,19 @@ function AppContent() {
                           <input 
                             type="file" 
                             accept=".xlsx, .xls, .csv" 
+                            multiple
                             onChange={handleExcelUpload}
                             className="absolute inset-0 opacity-0 cursor-pointer z-10" 
                             id="bulk-excel-upload"
                           />
                           <div className="p-4 bg-primary/10 rounded-full group-hover:bg-primary/20 transition-all">
-                            <Upload className="text-primary" size={24} />
+                            {isParsingExcel ? <RefreshCw className="text-primary animate-spin" size={24} /> : <Upload className="text-primary" size={24} />}
                           </div>
                           <div className="text-center">
                             <span className="block text-sm font-bold text-white uppercase tracking-widest mb-1">
-                              {bulkUploadFile ? bulkUploadFile.name : 'Upload Legacy Scan'}
+                              {isParsingExcel ? 'Parsing Files...' : bulkUploadFile ? `${bulkUploadFile.name}${bulkUploadData.length > 0 ? ' (and more)' : ''}` : 'Upload Legacy Scan'}
                             </span>
-                            <span className="text-[10px] text-muted-foreground uppercase tracking-widest">XLSX, XLS, or CSV</span>
+                            <span className="text-[10px] text-muted-foreground uppercase tracking-widest">XLSX, XLS, or CSV (Multiple allowed)</span>
                           </div>
                         </div>
 
@@ -4834,8 +4951,23 @@ function AppContent() {
                               {Object.keys(aiMatches).length > 0 ? 'Re-run AI Matching' : 'Consolidate with AI'}
                             </button>
 
-                            <div className="pt-4 border-t border-border/50">
-                              <div className="grid grid-cols-2 gap-4 mb-6">
+                            <div className="pt-4 border-t border-border/50 space-y-6">
+                              <div className="space-y-2">
+                                <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Target Event (Optional)</label>
+                                <select 
+                                  value={selectedEventId}
+                                  onChange={(e) => setSelectedEventId(e.target.value)}
+                                  className="w-full bg-background border border-border rounded-xl px-3 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                                >
+                                  <option value="">Create New Event</option>
+                                  {wpEvents.map(e => <option key={e.id} value={e.id}>{e.name} ({new Date(e.date).toLocaleDateString()})</option>)}
+                                </select>
+                                <p className="text-[8px] text-muted-foreground uppercase tracking-widest ml-1">
+                                  Select an existing event to update its stats, or leave empty to create a new one.
+                                </p>
+                              </div>
+
+                              <div className="grid grid-cols-2 gap-4">
                                 <div className="space-y-2">
                                   <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">League</label>
                                   <select 

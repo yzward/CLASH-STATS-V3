@@ -492,6 +492,37 @@ async function startServer() {
     }
   });
 
+  // Get WordPress Events
+  app.get("/api/wordpress/events", async (req, res) => {
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      const response = await fetch(`${baseUrl}/wp-json/sportspress/v2/events?per_page=100&orderby=date&order=desc`, {
+        headers: { Authorization: authHeader },
+      });
+      
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(`WordPress API error: ${response.status} ${errorText}`);
+      }
+
+      const events = await response.json();
+      const mappedEvents = events.map((e: any) => ({
+        id: e.id,
+        name: e.title.rendered,
+        date: e.date
+      }));
+
+      res.json(mappedEvents);
+    } catch (error: any) {
+      console.error("WordPress Fetch Events Error:", error);
+      res.status(500).json({ error: "Failed to fetch events from WordPress", details: error.message });
+    }
+  });
+
   // Create Clash Player
   app.post("/api/wordpress/players", async (req, res) => {
     const { name } = req.body;
@@ -637,7 +668,7 @@ async function startServer() {
 
   // Sync Bulk Event/Stats to Clash
   app.post("/api/wordpress/sync-bulk-event", async (req, res) => {
-    const { eventName, data, leagueId, seasonId } = req.body;
+    const { eventName, data, leagueId, seasonId, eventId } = req.body;
     if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
     
     const authHeader = getWpAuthHeader();
@@ -710,18 +741,25 @@ async function startServer() {
         }
       }
 
-      // 2. Create the Event
+      // 2. Create or Update the Event
       const eventData: any = {
-        title: eventName,
-        status: "publish",
         results: results
       };
+
+      if (!eventId) {
+        eventData.title = eventName;
+        eventData.status = "publish";
+      }
 
       if (leagueId) eventData.leagues = [Number(leagueId)];
       if (seasonId) eventData.seasons = [Number(seasonId)];
 
-      const eventResponse = await fetch(`${baseUrl}/wp-json/sportspress/v2/events`, {
-        method: "POST",
+      const url = eventId 
+        ? `${baseUrl}/wp-json/sportspress/v2/events/${eventId}`
+        : `${baseUrl}/wp-json/sportspress/v2/events`;
+
+      const eventResponse = await fetch(url, {
+        method: eventId ? "PUT" : "POST",
         headers: { 
           Authorization: authHeader,
           "Content-Type": "application/json"
@@ -731,14 +769,14 @@ async function startServer() {
 
       if (!eventResponse.ok) {
         const errorText = await eventResponse.text();
-        throw new Error(`Failed to create event: ${eventResponse.status} ${errorText}`);
+        throw new Error(`Failed to ${eventId ? 'update' : 'create'} event: ${eventResponse.status} ${errorText}`);
       }
 
       const event = await eventResponse.json();
       
       res.json({ 
         success: true, 
-        message: `Successfully bulk synced ${Object.keys(results).length} players to event "${eventName}"`,
+        message: `Successfully bulk synced ${Object.keys(results).length} players to event "${event.title.rendered}"`,
         eventId: event.id
       });
     } catch (error: any) {
