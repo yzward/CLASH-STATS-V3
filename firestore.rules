@@ -31,6 +31,16 @@ service cloud.firestore {
     // Fields:
     //   - challongeApiCount: number (required) - Total API requests
     //
+    // Collection: api_usage
+    // Document ID: userId
+    // Fields:
+    //   - uid: string (required) - User UID
+    //   - username: string (required) - User display name
+    //   - challongeCount: number (optional) - Count of Challonge API calls
+    //   - wordpressCount: number (optional) - Count of WordPress API calls
+    //   - discordCount: number (optional) - Count of Discord API calls
+    //   - lastActive: timestamp (optional) - Last API call timestamp
+    //
     // ===============================================================
 
     // ===============================================================
@@ -82,6 +92,16 @@ service cloud.firestore {
          (get(/databases/$(database)/documents/users/$(getApprovedTargetUid())).data.role == 'referee' ||
           get(/databases/$(database)/documents/users/$(getApprovedTargetUid())).data.get(['permissions', 'can_ref_matches'], false) == true))
       );
+    }
+
+    function isValidApiUsage(data) {
+      return data.keys().hasAll(['uid', 'username']) &&
+             data.uid == request.auth.uid &&
+             data.username is string &&
+             (!('challongeCount' in data) || data.challongeCount is number) &&
+             (!('wordpressCount' in data) || data.wordpressCount is number) &&
+             (!('discordCount' in data) || data.discordCount is number) &&
+             (!('lastActive' in data) || data.lastActive is timestamp);
     }
 
     // ===============================================================
@@ -165,6 +185,11 @@ service cloud.firestore {
                     request.resource.data.status == 'pending';
       allow read: if isAdmin() || (isAuthenticated() && resource.data.uid == request.auth.uid);
       allow update, delete: if isAdmin();
+    }
+
+    match /api_usage/{userId} {
+      allow read: if isAdmin() || isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidApiUsage(request.resource.data);
     }
 
     // Default deny

@@ -635,6 +635,118 @@ async function startServer() {
     }
   });
 
+  // Sync Bulk Event/Stats to Clash
+  app.post("/api/wordpress/sync-bulk-event", async (req, res) => {
+    const { eventName, data, leagueId, seasonId } = req.body;
+    if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
+    
+    const authHeader = getWpAuthHeader();
+    if (!authHeader) return res.status(500).json({ error: "WordPress credentials are not configured." });
+
+    try {
+      const baseUrl = WP_URL.endsWith('/') ? WP_URL.slice(0, -1) : WP_URL;
+      
+      // 1. Find or Create Players in WordPress
+      const wpPlayersResponse = await fetch(`${baseUrl}/wp-json/sportspress/v2/players?per_page=100`, {
+        headers: { Authorization: authHeader },
+      });
+      const existingWpPlayers = await wpPlayersResponse.json();
+      
+      const results: any = {};
+      
+      for (let i = 0; i < data.length; i++) {
+        const row = data[i];
+        // Try to find player name in various common column headers
+        const playerName = row.Player || row.Name || row.player || row.name || Object.values(row)[0];
+        if (!playerName) continue;
+
+        let wpPlayer = existingWpPlayers.find((p: any) => p.title.rendered.toLowerCase() === String(playerName).toLowerCase());
+        
+        if (!wpPlayer) {
+          const createResponse = await fetch(`${baseUrl}/wp-json/sportspress/v2/players`, {
+            method: "POST",
+            headers: { 
+              Authorization: authHeader,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              title: playerName,
+              status: "publish"
+            })
+          });
+          if (createResponse.ok) {
+            wpPlayer = await createResponse.json();
+          }
+        }
+        
+        if (wpPlayer) {
+          // Map stats from Excel columns
+          const wins = Number(row.Wins || row.W || row.wins || row.w || 0);
+          const losses = Number(row.Losses || row.L || row.losses || row.l || 0);
+          const points = Number(row.Points || row.Pts || row.points || row.pts || row.clashpoints || 0);
+          const burst = Number(row.Burst || row.BUR || row.burst || row.bur || 0);
+          const xtreme = Number(row.Xtreme || row.EXT || row.xtreme || row.ext || 0);
+          const over = Number(row.Over || row.OVR || row.over || row.ovr || 0);
+          const spin = Number(row.Spin || row.SPN || row.spin || row.spn || 0);
+          const penalty = Number(row.Penalty || row.PEN || row.penalty || row.pen || row.pp || 0);
+
+          results[wpPlayer.id] = {
+            w: wins,
+            l: losses,
+            pts: points,
+            spinfin: spin,
+            burfin: burst,
+            ovrfin: over,
+            extfin: xtreme,
+            pp: penalty,
+            eventsattended: 1,
+            onew: i === 0 ? 1 : 0,
+            twow: i === 1 ? 1 : 0,
+            threew: i === 2 ? 1 : 0,
+            fourw: i === 3 ? 1 : 0,
+            eightw: (i >= 4 && i <= 7) ? 1 : 0,
+            ninew: 1
+          };
+        }
+      }
+
+      // 2. Create the Event
+      const eventData: any = {
+        title: eventName,
+        status: "publish",
+        results: results
+      };
+
+      if (leagueId) eventData.leagues = [Number(leagueId)];
+      if (seasonId) eventData.seasons = [Number(seasonId)];
+
+      const eventResponse = await fetch(`${baseUrl}/wp-json/sportspress/v2/events`, {
+        method: "POST",
+        headers: { 
+          Authorization: authHeader,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(eventData)
+      });
+
+      if (!eventResponse.ok) {
+        const errorText = await eventResponse.text();
+        throw new Error(`Failed to create event: ${eventResponse.status} ${errorText}`);
+      }
+
+      const event = await eventResponse.json();
+      
+      res.json({ 
+        success: true, 
+        message: `Successfully bulk synced ${Object.keys(results).length} players to event "${eventName}"`,
+        eventId: event.id
+      });
+    } catch (error: any) {
+      console.error("WordPress Bulk Sync Error:", error);
+      res.status(500).json({ error: "Failed to bulk sync to WordPress", details: error.message });
+    }
+  });
+
   // Challonge Proxy API
   app.all("/api/challonge/*", async (req, res) => {
     const challongePath = req.params[0];
@@ -659,6 +771,20 @@ async function startServer() {
         },
         body: ["POST", "PUT", "PATCH"].includes(req.method) ? JSON.stringify(req.body) : undefined,
       });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        let errorData;
+        try {
+          errorData = JSON.parse(errorText);
+        } catch (e) {
+          errorData = { message: errorText };
+        }
+        return res.status(response.status).json({ 
+          error: "Challonge API Error", 
+          details: errorData.errors || errorData.message || errorText 
+        });
+      }
 
       const data = await response.json();
       res.status(response.status).json(data);

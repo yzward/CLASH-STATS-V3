@@ -65,7 +65,18 @@
         "tournamentId": { "type": "string" },
         "assignedToUid": { "type": "string" },
         "assignedByUid": { "type": "string" },
-        "timestamp": { "type": "string", "format": "date-time" }
+        "timestamp": { "type": "string", "format": "date-time" },
+        "status": { "type": "string", "enum": ["assigned", "logged", "submitted"] },
+        "score1": { "type": "integer" },
+        "score2": { "type": "integer" },
+        "setsWon1": { "type": "integer" },
+        "setsWon2": { "type": "integer" },
+        "warning1": { "type": "integer" },
+        "warning2": { "type": "integer" },
+        "pointCap": { "type": "integer" },
+        "setsToWin": { "type": "integer" },
+        "history": { "type": "array", "items": { "type": "object" } },
+        "historyIndex": { "type": "integer" }
       },
       "required": ["matchId", "tournamentId", "assignedToUid", "assignedByUid", "timestamp"]
     },
@@ -99,7 +110,8 @@
         "name": { "type": "string" },
         "status": { "type": "string", "enum": ["pending", "approved", "denied"] },
         "createdAt": { "type": "string", "format": "date-time" },
-        "uid": { "type": "string", "description": "The UID of the anonymous user requesting access." }
+        "uid": { "type": "string", "description": "The UID of the anonymous user requesting access." },
+        "lastActive": { "type": "string", "format": "date-time" }
       },
       "required": ["name", "status", "createdAt", "uid"]
     },
@@ -144,6 +156,20 @@
         }
       },
       "required": ["challongeApiCount"]
+    },
+    "ApiUsage": {
+      "title": "ApiUsage",
+      "description": "Tracks API request counts for a specific user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "username": { "type": "string" },
+        "challongeCount": { "type": "integer" },
+        "wordpressCount": { "type": "integer" },
+        "discordCount": { "type": "integer" },
+        "lastActive": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username"]
     }
   },
   "firestore": {
@@ -174,6 +200,10 @@
     "/temp_ref_requests/{requestId}": {
       "schema": "TempRefRequest",
       "description": "Collection of temporary referee access requests."
+    },
+    "/api_usage/{userId}": {
+      "schema": "ApiUsage",
+      "description": "Collection of API usage statistics per user."
     }
   }
 }

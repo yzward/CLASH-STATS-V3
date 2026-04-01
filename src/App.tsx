@@ -1,6 +1,7 @@
 import * as React from 'react';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import * as XLSX from 'xlsx';
+import { GoogleGenAI, Type } from "@google/genai";
 import { 
   Trophy, 
   Settings, 
@@ -16,6 +17,7 @@ import {
   LayoutDashboard,
   LogIn,
   LogOut,
+  Upload,
   UserPlus,
   ArrowRight,
   ArrowLeftRight,
@@ -34,6 +36,8 @@ import {
   Target,
   Flag,
   ShieldCheck,
+  Database,
+  Globe,
   ArrowLeft,
   Heart,
   MessageSquare,
@@ -66,6 +70,7 @@ import {
   deleteDoc,
   updateDoc,
   increment,
+  logApiUsage,
   firebaseConfig,
   initializeApp,
   getAuth,
@@ -112,6 +117,17 @@ function handleFirestoreError(error: any, operationType: OperationType, path: st
 
 type ViewMode = 'REF' | 'OPS';
 
+const getTimestampSeconds = (ts: any) => {
+  if (!ts) return 0;
+  if (ts.seconds !== undefined) return ts.seconds;
+  if (ts instanceof Date) return Math.floor(ts.getTime() / 1000);
+  if (typeof ts === 'string') {
+    const d = new Date(ts);
+    return isNaN(d.getTime()) ? 0 : Math.floor(d.getTime() / 1000);
+  }
+  return 0;
+};
+
 function AppContent() {
   const getRolePermissions = (roleName: string, customRoles: CustomRole[]) => {
     if (roleName === 'admin') {
@@ -125,7 +141,11 @@ function AppContent() {
   };
 
   const [viewMode, setViewMode] = useState<ViewMode>('REF');
-  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'TOURNAMENTS' | 'STANDINGS'>('ASSIGNMENTS');
+  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'TOURNAMENTS' | 'STANDINGS' | 'LEGACY_SCAN'>('ASSIGNMENTS');
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [showCreateTournament, setShowCreateTournament] = useState(false);
+  const [showCreateUser, setShowCreateUser] = useState(false);
+  const [confirmedMatches, setConfirmedMatches] = useState<Record<string, string>>({});
   const [tournamentId, setTournamentId] = useState('');
   const [communityId, setCommunityId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -161,6 +181,7 @@ function AppContent() {
   const [assignments, setAssignments] = useState<MatchAssignment[]>([]);
   const [allUsers, setAllUsers] = useState<UserProfile[]>([]);
   const allUsersRef = useRef<UserProfile[]>([]);
+
   useEffect(() => {
     allUsersRef.current = allUsers;
   }, [allUsers]);
@@ -205,6 +226,16 @@ function AppContent() {
   const [user, setUser] = useState<any>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [isAuthReady, setIsAuthReady] = useState(false);
+
+  useEffect(() => {
+    if (userProfile?.role === 'admin') {
+      const unsubscribe = onSnapshot(collection(db, 'api_usage'), (snapshot) => {
+        const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        setApiUsage(data);
+      }, (error) => handleFirestoreError(error, OperationType.LIST, 'api_usage'));
+      return () => unsubscribe();
+    }
+  }, [userProfile]);
   
   // Login Form State
   const [username, setUsername] = useState('');
@@ -250,8 +281,195 @@ function AppContent() {
   });
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [userToDelete, setUserToDelete] = useState<UserProfile | null>(null);
+  const [apiUsage, setApiUsage] = useState<any[]>([]);
   const [isSyncingRef, setIsSyncingRef] = useState(false);
+  const [bulkUploadFile, setBulkUploadFile] = useState<File | null>(null);
+  const [bulkUploadData, setBulkUploadData] = useState<any[]>([]);
+  const [isParsingExcel, setIsParsingExcel] = useState(false);
+  const [aiMatches, setAiMatches] = useState<Record<string, { match: string; confidence: number; original: string }>>({});
+  const [isAiMatching, setIsAiMatching] = useState(false);
+  const [isSyncingBulk, setIsSyncingBulk] = useState(false);
   const [isSwapped, setIsSwapped] = useState(false);
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    onConfirm: () => void;
+    confirmText?: string;
+    cancelText?: string;
+    variant?: 'primary' | 'danger';
+  }>({
+    isOpen: false,
+    title: '',
+    message: '',
+    onConfirm: () => {},
+  });
+
+  const loggedFetch = async (url: string, options?: RequestInit, type?: 'challonge' | 'wordpress' | 'discord') => {
+    if (type && (userProfile || user)) {
+      const u = userProfile || { uid: user.uid, username: user.displayName || user.email || 'Anonymous' };
+      logApiUsage({ uid: u.uid, username: u.username }, type);
+    }
+    return fetch(url, options);
+  };
+
+  const getLoggingUser = () => {
+    if (!user) return null;
+    return userProfile || { uid: user.uid, username: user.displayName || user.email || 'Anonymous' };
+  };
+
+  const showConfirm = (title: string, message: string, onConfirm: () => void, variant: 'primary' | 'danger' = 'primary') => {
+    setConfirmModal({
+      isOpen: true,
+      title,
+      message,
+      onConfirm: () => {
+        onConfirm();
+        setConfirmModal(prev => ({ ...prev, isOpen: false }));
+      },
+      variant
+    });
+  };
+
+  const handleExcelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBulkUploadFile(file);
+    
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const bstr = evt.target?.result;
+      const wb = XLSX.read(bstr, { type: 'binary' });
+      const wsname = wb.SheetNames[0];
+      const ws = wb.Sheets[wsname];
+      const data = XLSX.utils.sheet_to_json(ws);
+      setBulkUploadData(data);
+    };
+    reader.readAsBinaryString(file);
+  };
+
+  const handleAiMatch = async () => {
+    if (bulkUploadData.length === 0 || wpPlayers.length === 0) {
+      toast.error('Need both upload data and WordPress player list');
+      return;
+    }
+
+    setIsAiMatching(true);
+    try {
+      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+      const model = "gemini-3-flash-preview";
+      
+      const playerNamesFromExcel = Array.from(new Set(bulkUploadData.map((row: any) => 
+        row.Player || row.Name || row.player || row.name || Object.values(row)[0]
+      ).filter(Boolean)));
+      
+      const existingPlayerNames = wpPlayers.map(p => p.name);
+
+      const matches: Record<string, { match: string; confidence: number; original: string }> = {};
+
+      // Process in batches to avoid token limits or timeouts
+      const batchSize = 10;
+      for (let i = 0; i < playerNamesFromExcel.length; i += batchSize) {
+        const batch = playerNamesFromExcel.slice(i, i + batchSize);
+        
+        const prompt = `
+          I have a list of player names from an Excel sheet and a list of existing player names in my database.
+          Some names in the Excel sheet might be misspelled versions of existing players.
+          
+          Excel Names: ${JSON.stringify(batch)}
+          Existing Names: ${JSON.stringify(existingPlayerNames)}
+          
+          For each name in the Excel list, find the most likely match in the Existing list if it's a high-confidence match (e.g., spelling error, nickname).
+          If no high-confidence match exists, return null for that name.
+          
+          Return a JSON object where keys are the Excel names and values are objects with "match" (the existing name) and "confidence" (0-1).
+        `;
+
+        const response = await ai.models.generateContent({
+          model,
+          contents: prompt,
+          config: {
+            responseMimeType: "application/json",
+            responseSchema: {
+              type: Type.OBJECT,
+              additionalProperties: {
+                type: Type.OBJECT,
+                properties: {
+                  match: { type: Type.STRING },
+                  confidence: { type: Type.NUMBER }
+                },
+                required: ["match", "confidence"]
+              }
+            }
+          }
+        });
+
+        const result = JSON.parse(response.text);
+        Object.assign(matches, result);
+      }
+
+      setAiMatches(matches);
+      
+      // Auto-confirm high confidence matches
+      const autoConfirmed: Record<string, string> = {};
+      Object.entries(matches).forEach(([original, match]) => {
+        if (match.confidence > 0.95) {
+          autoConfirmed[original] = match.match;
+        }
+      });
+      setConfirmedMatches(prev => ({ ...prev, ...autoConfirmed }));
+      
+      toast.success('AI Matching complete. Please review and confirm matches.');
+    } catch (error) {
+      console.error('AI Matching Error:', error);
+      toast.error('AI Matching failed');
+    } finally {
+      setIsAiMatching(false);
+    }
+  };
+
+  const handleBulkSyncToClash = async () => {
+    if (bulkUploadData.length === 0) return;
+    setIsSyncingBulk(true);
+    try {
+      // Group data by event if possible, or just treat as one event
+      // For now, assume it's one event from the sheet
+      const eventName = bulkUploadFile?.name.replace(/\.[^/.]+$/, "") || "Legacy Scanned Event";
+      
+      // Map names using confirmed matches
+      const processedData = bulkUploadData.map((row: any) => {
+        const originalName = row.Player || row.Name || row.player || row.name || Object.values(row)[0];
+        const confirmedMatch = confirmedMatches[originalName];
+        return {
+          ...row,
+          Player: confirmedMatch || originalName
+        };
+      });
+
+      // Send to WordPress
+      const response = await loggedFetch('/api/wordpress/sync-bulk-event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          eventName,
+          data: processedData,
+          leagueId: selectedLeagueId,
+          seasonId: selectedSeasonId
+        })
+      }, 'wordpress');
+
+      if (!response.ok) throw new Error('Failed to sync bulk data');
+      toast.success('Bulk sync successful');
+      setBulkUploadData([]);
+      setBulkUploadFile(null);
+      setAiMatches({});
+    } catch (error) {
+      console.error('Bulk Sync Error:', error);
+      toast.error('Bulk sync failed');
+    } finally {
+      setIsSyncingBulk(false);
+    }
+  };
   const [maxSets, setMaxSets] = useState(3);
   const [refTab, setRefTab] = useState<'DASHBOARD' | 'SCORER'>('DASHBOARD');
   const [showMatchLog, setShowMatchLog] = useState<Record<string, boolean>>({});
@@ -755,6 +973,7 @@ function AppContent() {
           uid: result.user.uid,
           status: 'pending',
           createdAt: serverTimestamp(),
+          lastActive: serverTimestamp(),
           isRemoteSignIn: !existingSnap.empty,
           targetUid: targetUid
         });
@@ -853,7 +1072,7 @@ function AppContent() {
 
   const fetchWpLeagues = async () => {
     try {
-      const response = await fetch('/api/wordpress/leagues');
+      const response = await loggedFetch('/api/wordpress/leagues', undefined, 'wordpress');
       if (response.ok) {
         const data = await response.json();
         if (Array.isArray(data)) {
@@ -871,7 +1090,7 @@ function AppContent() {
 
   const fetchWpSeasons = async () => {
     try {
-      const response = await fetch('/api/wordpress/seasons');
+      const response = await loggedFetch('/api/wordpress/seasons', undefined, 'wordpress');
       if (response.ok) {
         const data = await response.json();
         if (Array.isArray(data)) {
@@ -889,7 +1108,7 @@ function AppContent() {
 
   const fetchWpPlayerLists = async () => {
     try {
-      const response = await fetch('/api/wordpress/player-lists');
+      const response = await loggedFetch('/api/wordpress/player-lists', undefined, 'wordpress');
       if (response.ok) {
         const data = await response.json();
         if (Array.isArray(data)) {
@@ -908,7 +1127,7 @@ function AppContent() {
   const fetchPlayerListData = async (id: string) => {
     setIsFetchingListData(true);
     try {
-      const response = await fetch(`/api/wordpress/player-lists/${id}`);
+      const response = await loggedFetch(`/api/wordpress/player-lists/${id}`, undefined, 'wordpress');
       if (response.ok) {
         const data = await response.json();
         setPlayerListData(data);
@@ -921,11 +1140,11 @@ function AppContent() {
   };
 
   useEffect(() => {
-    if (opsTab === 'STANDINGS') {
+    if (opsTab === 'STANDINGS' || opsTab === 'LEGACY_SCAN') {
       fetchWpLeagues();
       fetchWpSeasons();
       fetchWpPlayerLists();
-      if (selectedPlayerListId) {
+      if (selectedPlayerListId && opsTab === 'STANDINGS') {
         fetchPlayerListData(selectedPlayerListId);
       }
     }
@@ -940,7 +1159,7 @@ function AppContent() {
   const fetchWpTables = async () => {
     setIsFetchingWpTables(true);
     try {
-      const response = await fetch('/api/wordpress/tables');
+      const response = await loggedFetch('/api/wordpress/tables', undefined, 'wordpress');
       if (!response.ok) throw new Error('Failed to fetch tables from WordPress');
       const data = await response.json();
       if (Array.isArray(data)) {
@@ -970,12 +1189,15 @@ function AppContent() {
     if (opsTab === 'STANDINGS' && standingsFilterType === 'PLAYER_LIST') {
       fetchWpPlayerLists();
     }
+    if (opsTab === 'LEGACY_SCAN' || opsTab === 'TOURNAMENTS') {
+      fetchWpPlayers();
+    }
   }, [opsTab, standingsFilterType]);
 
   const fetchWpPlayers = async () => {
     setIsFetchingWp(true);
     try {
-      const response = await fetch('/api/wordpress/players');
+      const response = await loggedFetch('/api/wordpress/players', undefined, 'wordpress');
       if (!response.ok) throw new Error('Failed to fetch players from WordPress');
       const data = await response.json();
       if (Array.isArray(data)) {
@@ -995,24 +1217,27 @@ function AppContent() {
   };
 
   const createWpPlayer = async (name: string) => {
-    const confirmCreate = window.confirm(`Create player "${name}" in WordPress?`);
-    if (!confirmCreate) return;
+    showConfirm(
+      'Create Player',
+      `Create player "${name}" in WordPress?`,
+      async () => {
+        try {
+          const response = await loggedFetch('/api/wordpress/players', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name })
+          }, 'wordpress');
 
-    try {
-      const response = await fetch('/api/wordpress/players', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name })
-      });
-
-      if (!response.ok) throw new Error('Failed to create player in WordPress');
-      const newPlayer = await response.json();
-      setWpPlayers([...wpPlayers, newPlayer]);
-      toast.success(`Player "${name}" created in Clash`);
-    } catch (error: any) {
-      console.error('WordPress Create Player Error:', error);
-      toast.error('Failed to create player in Clash');
-    }
+          if (!response.ok) throw new Error('Failed to create player in WordPress');
+          const newPlayer = await response.json();
+          setWpPlayers([...wpPlayers, newPlayer]);
+          toast.success(`Player "${name}" created in Clash`);
+        } catch (error: any) {
+          console.error('WordPress Create Player Error:', error);
+          toast.error('Failed to create player in Clash');
+        }
+      }
+    );
   };
 
   const bulkAddWpPlayers = async () => {
@@ -1026,34 +1251,37 @@ function AppContent() {
     }
 
     const playersToAdd = (Array.isArray(wpPlayers) ? wpPlayers : []).filter(p => selectedWpPlayers.includes(p.id));
-    const confirmAdd = window.confirm(`Add ${playersToAdd.length} players to Challonge?`);
-    if (!confirmAdd) return;
+    showConfirm(
+      'Add Players',
+      `Add ${playersToAdd.length} players to Challonge?`,
+      async () => {
+        setIsSyncing(true);
+        setSyncProgress('Adding players to Challonge...');
 
-    setIsSyncing(true);
-    setSyncProgress('Adding players to Challonge...');
-
-    try {
-      for (const player of playersToAdd) {
-        setSyncProgress(`Adding ${player.name}...`);
-        const response = await fetch(`/api/challonge/tournaments/${tournamentId}/participants.json`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            participant: { name: player.name }
-          })
-        });
-        if (!response.ok) console.error(`Failed to add ${player.name}`);
+        try {
+          for (const player of playersToAdd) {
+            setSyncProgress(`Adding ${player.name}...`);
+            const response = await loggedFetch(`/api/challonge/tournaments/${tournamentId}/participants.json`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                participant: { name: player.name }
+              })
+            }, 'challonge');
+            if (!response.ok) console.error(`Failed to add ${player.name}`);
+          }
+          toast.success('Bulk add complete');
+          handleSync(); // Refresh tournament data
+        } catch (error: any) {
+          console.error('Bulk Add Error:', error);
+          toast.error('Failed to complete bulk add');
+        } finally {
+          setIsSyncing(false);
+          setSyncProgress('');
+          setSelectedWpPlayers([]);
+        }
       }
-      toast.success('Bulk add complete');
-      handleSync(); // Refresh tournament data
-    } catch (error: any) {
-      console.error('Bulk Add Error:', error);
-      toast.error('Failed to complete bulk add');
-    } finally {
-      setIsSyncing(false);
-      setSyncProgress('');
-      setSelectedWpPlayers([]);
-    }
+    );
   };
 
   const syncToClash = async () => {
@@ -1061,7 +1289,7 @@ function AppContent() {
     setIsSyncingToWp(true);
     try {
       const standings = getStandings(matchLogs, tournament.participants, tournament.id.toString(), tournament.matches);
-      const response = await fetch('/api/wordpress/sync-event', {
+      const response = await loggedFetch('/api/wordpress/sync-event', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1071,7 +1299,7 @@ function AppContent() {
           leagueId: selectedLeagueId,
           seasonId: selectedSeasonId
         })
-      });
+      }, 'wordpress');
 
       if (!response.ok) throw new Error('Failed to sync to Clash');
       const result = await response.json();
@@ -1170,13 +1398,13 @@ function AppContent() {
         tournamentData.group_stage_advance_count = groupStageAdvanceCount;
       }
 
-      const response = await fetch('/api/challonge/tournaments.json', {
+      const response = await loggedFetch('/api/challonge/tournaments.json', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           tournament: tournamentData
         })
-      });
+      }, 'challonge');
       if (!response.ok) throw new Error('Failed to create tournament');
       const data = await response.json();
       toast.success('Tournament created successfully');
@@ -1194,23 +1422,26 @@ function AppContent() {
 
   const handleStartTournament = async () => {
     if (!tournamentId) return;
-    const confirmStart = window.confirm('Start this tournament? This will generate the bracket.');
-    if (!confirmStart) return;
-
-    setIsStartingTournament(true);
-    try {
-      const response = await fetch(`/api/challonge/tournaments/${tournamentId}/start.json`, {
-        method: 'POST'
-      });
-      if (!response.ok) throw new Error('Failed to start tournament');
-      toast.success('Tournament started!');
-      handleSync();
-    } catch (error: any) {
-      console.error('Start Tournament Error:', error);
-      toast.error('Failed to start tournament');
-    } finally {
-      setIsStartingTournament(false);
-    }
+    showConfirm(
+      'Start Tournament',
+      'Start this tournament? This will generate the bracket.',
+      async () => {
+        setIsStartingTournament(true);
+        try {
+          const response = await loggedFetch(`/api/challonge/tournaments/${tournamentId}/start.json`, {
+            method: 'POST'
+          }, 'challonge');
+          if (!response.ok) throw new Error('Failed to start tournament');
+          toast.success('Tournament started!');
+          handleSync();
+        } catch (error: any) {
+          console.error('Start Tournament Error:', error);
+          toast.error('Failed to start tournament');
+        } finally {
+          setIsStartingTournament(false);
+        }
+      }
+    );
   };
 
   const handleBulkAddParticipants = async () => {
@@ -1224,37 +1455,40 @@ function AppContent() {
       return;
     }
 
-    const confirmAdd = window.confirm(`Add ${names.length} participants to Challonge?`);
-    if (!confirmAdd) return;
+    showConfirm(
+      'Add Participants',
+      `Add ${names.length} participants to Challonge?`,
+      async () => {
+        setIsAddingParticipants(true);
+        setSyncProgress(`Adding ${names.length} participants...`);
 
-    setIsAddingParticipants(true);
-    setSyncProgress(`Adding ${names.length} participants...`);
-
-    try {
-      for (const name of names) {
-        setSyncProgress(`Adding ${name}...`);
-        const response = await fetch(`/api/challonge/tournaments/${tournamentId}/participants.json`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            participant: { name }
-          })
-        });
-        if (!response.ok) {
-          const err = await response.json();
-          console.error(`Failed to add ${name}:`, err);
+        try {
+          for (const name of names) {
+            setSyncProgress(`Adding ${name}...`);
+            const response = await loggedFetch(`/api/challonge/tournaments/${tournamentId}/participants.json`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                participant: { name }
+              })
+            }, 'challonge');
+            if (!response.ok) {
+              const err = await response.json();
+              console.error(`Failed to add ${name}:`, err);
+            }
+          }
+          toast.success(`Successfully added ${names.length} participants`);
+          setBulkParticipantsInput('');
+          handleSync(); // Refresh tournament data
+        } catch (error: any) {
+          console.error('Bulk Add Error:', error);
+          toast.error('Failed to complete bulk add');
+        } finally {
+          setIsAddingParticipants(false);
+          setSyncProgress('');
         }
       }
-      toast.success(`Successfully added ${names.length} participants`);
-      setBulkParticipantsInput('');
-      handleSync(); // Refresh tournament data
-    } catch (error: any) {
-      console.error('Bulk Add Error:', error);
-      toast.error('Failed to complete bulk add');
-    } finally {
-      setIsAddingParticipants(false);
-      setSyncProgress('');
-    }
+    );
   };
 
   const handleSync = async () => {
@@ -1306,7 +1540,7 @@ function AppContent() {
       setPendingAssignments({});
 
       setSyncProgress('Fetching tournament data from Challonge...');
-      const data = await syncTournament(id);
+      const data = await syncTournament(id, getLoggingUser());
       
       setSyncProgress('Processing participants and matches...');
       setTournament(data);
@@ -1343,26 +1577,29 @@ function AppContent() {
   };
 
   const handleDeleteTournament = async (tId: number) => {
-    if (!window.confirm('Are you sure you want to delete this tournament from the list? This will not delete it from Challonge.')) {
-      return;
-    }
-    
-    try {
-      // Clear the current selection first to ensure UI updates immediately
-      if (tournament?.id === tId) {
-        setTournament(null);
-        setTournamentId('');
-        setCommunityId('');
-      }
-      
-      await deleteDoc(doc(db, 'tournaments', tId.toString()));
-      
-      toast.success('Tournament Removed', {
-        description: 'Tournament has been removed from the local list.',
-      });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.DELETE, `tournaments/${tId}`);
-    }
+    showConfirm(
+      'Delete Tournament',
+      'Are you sure you want to delete this tournament from the list? This will not delete it from Challonge.',
+      async () => {
+        try {
+          // Clear the current selection first to ensure UI updates immediately
+          if (tournament?.id === tId) {
+            setTournament(null);
+            setTournamentId('');
+            setCommunityId('');
+          }
+          
+          await deleteDoc(doc(db, 'tournaments', tId.toString()));
+          
+          toast.success('Tournament Removed', {
+            description: 'Tournament has been removed from the local list.',
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, `tournaments/${tId}`);
+        }
+      },
+      'danger'
+    );
   };
 
   const assignMatch = async (matchId: number, userUid: string, status: MatchAssignment['status'] = 'grabbed') => {
@@ -1395,7 +1632,18 @@ function AppContent() {
         await setDoc(doc(db, path, docId), assignment);
       } else {
         // Unassigning
-        await deleteDoc(doc(db, path, docId));
+        const docRef = doc(db, path, docId);
+        const docSnap = await getDoc(docRef);
+        if (docSnap.exists()) {
+          await deleteDoc(docRef);
+        } else {
+          // If docId (matchId) doesn't exist, try finding by matchId field
+          const q = query(collection(db, path), where('matchId', '==', docId));
+          const snap = await getDocs(q);
+          for (const d of snap.docs) {
+            await deleteDoc(d.ref);
+          }
+        }
       }
     } catch (e) {
       handleFirestoreError(e, OperationType.WRITE, `${path}/${docId}`);
@@ -1433,12 +1681,25 @@ function AppContent() {
   const handleManualSyncRef = async () => {
     setIsSyncingRef(true);
     try {
-      // Fetch Tournament
+      // Fetch Tournament from Firestore first
       const tournamentSnapshot = await getDocs(collection(db, 'tournaments'));
+      let activeTournament: Tournament | null = null;
       if (!tournamentSnapshot.empty) {
         const ts = tournamentSnapshot.docs.map(doc => doc.data() as Tournament);
-        const active = ts.find(t => t.status === 'active');
-        setTournament(active || ts[0]);
+        activeTournament = ts.find(t => t.status === 'active') || ts[0];
+        setTournament(activeTournament);
+        
+        // If we have an active tournament, try to sync from Challonge too
+        const idToSync = tournamentId || activeTournament.url.split('/').pop() || activeTournament.id.toString();
+        if (idToSync) {
+          try {
+            const data = await syncTournament(idToSync, getLoggingUser());
+            setTournament(data);
+          } catch (e) {
+            console.error("Failed to sync from Challonge during ref refresh:", e);
+            // We still have the Firestore data, so we don't fail completely
+          }
+        }
       }
       
       // Fetch Assignments
@@ -1613,7 +1874,7 @@ function AppContent() {
     const assignment = assignments.find(a => a.matchId === matchId);
     if (assignment?.id) {
       try {
-        await reopenMatch(tournament.id, matchId);
+        await reopenMatch(tournament.id, matchId, getLoggingUser());
         try {
           await updateDoc(doc(db, 'match_assignments', assignment.id), {
             status: 'logged'
@@ -1662,14 +1923,27 @@ function AppContent() {
       setPointCap(assignment.pointCap);
     }
     setMatchFeedback(assignment?.feedback || '');
-    setScore1(0);
-    setScore2(0);
-    setSetsWon1(0);
-    setSetsWon2(0);
-    setWarning1(0);
-    setWarning2(0);
-    setScoreHistory([{s1: 0, s2: 0, sw1: 0, sw2: 0, w1: 0, w2: 0}]);
-    setHistoryIndex(0);
+    
+    // Load existing score if match was already in progress
+    if (assignment?.status === 'logged') {
+      setScore1(assignment.score1 || 0);
+      setScore2(assignment.score2 || 0);
+      setSetsWon1(assignment.setsWon1 || 0);
+      setSetsWon2(assignment.setsWon2 || 0);
+      setWarning1(assignment.warning1 || 0);
+      setWarning2(assignment.warning2 || 0);
+      setScoreHistory(assignment.history || [{s1: 0, s2: 0, sw1: 0, sw2: 0, w1: 0, w2: 0}]);
+      setHistoryIndex(assignment.historyIndex !== undefined ? assignment.historyIndex : (assignment.history?.length || 1) - 1);
+    } else {
+      setScore1(0);
+      setScore2(0);
+      setSetsWon1(0);
+      setSetsWon2(0);
+      setWarning1(0);
+      setWarning2(0);
+      setScoreHistory([{s1: 0, s2: 0, sw1: 0, sw2: 0, w1: 0, w2: 0}]);
+      setHistoryIndex(0);
+    }
     setRefTab('SCORER');
   };
 
@@ -1713,7 +1987,7 @@ function AppContent() {
           reportScore2 = setsWon2 > setsWon1 ? currentPointCap : p2;
         }
         
-        await updateMatchResult(tournament.id, currentMatch.id, reportScore1, reportScore2, winnerId);
+        await updateMatchResult(tournament.id, currentMatch.id, reportScore1, reportScore2, winnerId, getLoggingUser());
       }
       
       // Update assignment status
@@ -1788,7 +2062,7 @@ function AppContent() {
     const path = 'match_logs';
 
     const log: Omit<MatchLog, 'id'> = {
-      timestamp: serverTimestamp(),
+      timestamp: new Date(),
       matchId: currentMatch.id.toString(),
       tournamentId: tournament.id.toString(),
       player1Name: p1Name,
@@ -1844,6 +2118,23 @@ function AppContent() {
       setScoreHistory(newHistory);
       setHistoryIndex(newHistory.length - 1);
 
+      // Sync to assignment
+      if (currentMatch && user) {
+        const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
+        if (assignment?.id) {
+          await updateDoc(doc(db, 'match_assignments', assignment.id), {
+            score1: newS1,
+            score2: newS2,
+            setsWon1: newSW1,
+            setsWon2: newSW2,
+            warning1: newW1,
+            warning2: newW2,
+            history: newHistory,
+            historyIndex: newHistory.length - 1
+          });
+        }
+      }
+
     } catch (e) {
       handleFirestoreError(e, OperationType.CREATE, path);
     }
@@ -1854,14 +2145,15 @@ function AppContent() {
       const current = scoreHistory[historyIndex];
       const prev = scoreHistory[historyIndex - 1];
       
+      let finalHistory = scoreHistory;
       // If there's a logId, we should ideally delete it from Firestore
       if (current.logId && db) {
         try {
           await deleteDoc(doc(db, 'match_logs', current.logId));
           // Clear the logId in the history so redo knows to re-add it
-          const updatedHistory = [...scoreHistory];
-          updatedHistory[historyIndex] = { ...current, logId: undefined };
-          setScoreHistory(updatedHistory);
+          finalHistory = [...scoreHistory];
+          finalHistory[historyIndex] = { ...current, logId: undefined };
+          setScoreHistory(finalHistory);
         } catch (e) {
           handleFirestoreError(e, OperationType.DELETE, `match_logs/${current.logId}`);
         }
@@ -1874,6 +2166,23 @@ function AppContent() {
       setWarning1(prev.w1);
       setWarning2(prev.w2);
       setHistoryIndex(historyIndex - 1);
+
+      // Sync to assignment
+      if (currentMatch && user) {
+        const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
+        if (assignment?.id) {
+          await updateDoc(doc(db, 'match_assignments', assignment.id), {
+            score1: prev.s1,
+            score2: prev.s2,
+            setsWon1: prev.sw1,
+            setsWon2: prev.sw2,
+            warning1: prev.w1,
+            warning2: prev.w2,
+            history: finalHistory,
+            historyIndex: historyIndex - 1
+          });
+        }
+      }
       toast.info('Undo successful');
     }
   };
@@ -1883,14 +2192,15 @@ function AppContent() {
       const nextIndex = historyIndex + 1;
       const next = scoreHistory[nextIndex];
       
+      let finalHistory = scoreHistory;
       // If there's logData but no logId (because it was undone), re-add it
       if (next.logData && !next.logId && db) {
         try {
           const docRef = await addDoc(collection(db, 'match_logs'), next.logData);
           // Update the history with the new logId
-          const updatedHistory = [...scoreHistory];
-          updatedHistory[nextIndex] = { ...next, logId: docRef.id };
-          setScoreHistory(updatedHistory);
+          finalHistory = [...scoreHistory];
+          finalHistory[nextIndex] = { ...next, logId: docRef.id };
+          setScoreHistory(finalHistory);
         } catch (e) {
           handleFirestoreError(e, OperationType.CREATE, 'match_logs');
         }
@@ -1901,6 +2211,23 @@ function AppContent() {
       setWarning1(next.w1);
       setWarning2(next.w2);
       setHistoryIndex(nextIndex);
+
+      // Sync to assignment
+      if (currentMatch && user) {
+        const assignment = assignments.find(a => a.matchId === currentMatch.id.toString() && a.assignedToUid === (userProfile?.uid || user.uid));
+        if (assignment?.id) {
+          await updateDoc(doc(db, 'match_assignments', assignment.id), {
+            score1: next.s1,
+            score2: next.s2,
+            setsWon1: next.sw1,
+            setsWon2: next.sw2,
+            warning1: next.w1,
+            warning2: next.w2,
+            history: finalHistory,
+            historyIndex: nextIndex
+          });
+        }
+      }
       toast.info('Redo successful');
     }
   };
@@ -1929,9 +2256,38 @@ function AppContent() {
     assignableUsersRef.current = assignableUsers;
   }, [assignableUsers]);
 
+  // Heartbeat for temp ref requests to track active sessions
+  useEffect(() => {
+    if (!user || !tempRefRequest || tempRefRequest.status !== 'approved') return;
+    
+    const interval = setInterval(async () => {
+      try {
+        await updateDoc(doc(db, 'temp_ref_requests', tempRefRequest.id), {
+          lastActive: serverTimestamp()
+        });
+      } catch (err) {
+        console.warn("Failed to update heartbeat:", err);
+      }
+    }, 30000); // Every 30 seconds
+    
+    return () => clearInterval(interval);
+  }, [user, tempRefRequest]);
+
   const getRefereeLabel = (uid: string) => {
-    const isTemp = allTempRefRequests.some(r => r.uid === uid && r.status === 'approved' && !r.targetUid);
-    const isRemote = allTempRefRequests.some(r => r.targetUid === uid && r.status === 'approved');
+    const now = Date.now();
+    const fiveMinutesAgo = now - 5 * 60 * 1000;
+    
+    const isTemp = allTempRefRequests.some(r => 
+      r.uid === uid && 
+      r.status === 'approved' && 
+      !r.targetUid &&
+      r.lastActive?.toMillis() > fiveMinutesAgo
+    );
+    const isRemote = allTempRefRequests.some(r => 
+      r.targetUid === uid && 
+      r.status === 'approved' &&
+      r.lastActive?.toMillis() > fiveMinutesAgo
+    );
     
     if (isTemp) return <span className="text-[8px] px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded font-black uppercase tracking-widest ml-1.5">Temp</span>;
     if (isRemote) return <span className="text-[8px] px-1.5 py-0.5 bg-blue-500/10 text-blue-500 rounded font-black uppercase tracking-widest ml-1.5">Remote</span>;
@@ -2103,12 +2459,13 @@ function AppContent() {
           losses: stats.l || 0
         })) : [];
 
-      const response = await fetch("/api/discord/post-stats", {
+      const response = await loggedFetch("/api/discord/post-stats", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           eventName: tournament.name,
           eventUrl: tournament.url,
+          clashUrl: window.location.origin,
           standings: discordExportOptions.mode === 'current' ? standings : [],
           totals: (discordExportOptions.mode === 'current' && discordExportOptions.includeTotals) ? totals : null,
           includeTop3: discordExportOptions.includeTop3,
@@ -2117,7 +2474,7 @@ function AppContent() {
           includeChallongeLink: discordExportOptions.includeChallongeLink,
           mode: discordExportOptions.mode
         }),
-      });
+      }, 'discord');
 
       if (!response.ok) {
         const errorData = await response.json();
@@ -2155,8 +2512,8 @@ function AppContent() {
       let lastP2 = 0;
       
       const sortedLogs = [...logs].sort((a, b) => {
-        const t1 = a.timestamp?.seconds || 0;
-        const t2 = b.timestamp?.seconds || 0;
+        const t1 = getTimestampSeconds(a.timestamp);
+        const t2 = getTimestampSeconds(b.timestamp);
         return t1 - t2;
       });
 
@@ -2464,44 +2821,47 @@ function AppContent() {
                 <ArrowLeft size={14} className="sm:size-[18px]" />
               </button>
             )}
-            <Logo className={cn(
-              "w-16 sm:w-20 md:w-28 h-auto text-white",
-              refTab === 'SCORER' && "w-14 sm:w-16"
-            )} />
-            <div className="flex items-center gap-2 md:gap-3">
-              {userProfile?.avatar ? (
-                <img 
-                  src={userProfile.avatar} 
-                  alt="Avatar" 
-                  className="w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 border-primary/30"
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
-                <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-full bg-primary/20 flex items-center justify-center border-2 border-primary/30">
-                  <User className="text-primary" size={16} />
-                </div>
-              )}
-              <div className="hidden xs:flex flex-col">
-                <div className="flex items-center gap-2">
-                  <h1 className={cn(
-                    "text-[10px] sm:text-xs md:text-sm font-black tracking-tighter text-white leading-none uppercase",
-                    refTab === 'SCORER' && "hidden"
-                  )}>CLASH STATS</h1>
-                  {userProfile?.role && (
-                    <span className="px-1.5 py-0.5 rounded bg-primary/20 text-primary text-[7px] font-black uppercase tracking-widest border border-primary/20">
-                      {userProfile.role}
+            <div className="flex items-center gap-2 sm:gap-3">
+              <Logo className={cn(
+                "w-16 sm:w-20 md:w-28 h-auto text-white",
+                refTab === 'SCORER' && "w-14 sm:w-16"
+              )} />
+              
+              <div className="h-6 sm:h-8 w-px bg-border/50 hidden xs:block" />
+              
+              <div className="flex items-center gap-2 md:gap-3">
+                {userProfile?.avatar ? (
+                  <img 
+                    src={userProfile.avatar} 
+                    alt="Avatar" 
+                    className="w-7 h-7 sm:w-9 sm:h-9 rounded-full border border-primary/30 shadow-sm"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <div className="w-7 h-7 sm:w-9 sm:h-9 rounded-full bg-primary/20 flex items-center justify-center border border-primary/30">
+                    <User className="text-primary" size={14} />
+                  </div>
+                )}
+                <div className="hidden xs:flex flex-col">
+                  <div className="flex items-center gap-1.5">
+                    <span className={cn(
+                      "text-[9px] sm:text-[11px] md:text-xs uppercase tracking-widest text-white font-black truncate max-w-[60px] sm:max-w-[100px] md:max-w-none",
+                      refTab === 'SCORER' && "text-[8px] sm:text-[9px]"
+                    )}>
+                      {userProfile?.username || 'User'}
                     </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-1 md:gap-2 mt-0.5">
-                  <span className="text-[7px] uppercase tracking-widest text-muted-foreground font-bold">Active Profile:</span>
-                  <span className={cn(
-                    "text-[8px] sm:text-[10px] md:text-xs uppercase tracking-widest text-yellow-400 font-black truncate max-w-[60px] sm:max-w-[80px] md:max-w-none flex items-center gap-1",
-                    refTab === 'SCORER' && "text-[7px] sm:text-[8px]"
-                  )}>
-                    {userProfile?.username || 'User'}
-                    {getRefereeLabel(userProfile?.uid || user.uid)}
-                  </span>
+                    {userProfile?.role && (
+                      <span className="px-1 py-0.5 rounded bg-primary/10 text-primary text-[6px] sm:text-[7px] font-black uppercase tracking-widest border border-primary/20">
+                        {userProfile.role}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 mt-0.5">
+                    <div className="w-1 h-1 rounded-full bg-green-500 animate-pulse" />
+                    <span className="text-[6px] sm:text-[8px] uppercase tracking-widest text-muted-foreground font-bold">
+                      {getRefereeLabel(userProfile?.uid || user.uid)}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2533,6 +2893,7 @@ function AppContent() {
               </button>
             )}
             <button 
+              onClick={() => setIsSettingsOpen(true)}
               className="p-1 sm:p-1.5 md:p-2 bg-background border border-border rounded-md text-muted-foreground hover:text-white transition-all"
               title="Settings"
             >
@@ -2618,30 +2979,20 @@ function AppContent() {
               {refTab === 'DASHBOARD' ? (
                 <div className="space-y-8">
                   {/* Dashboard Header */}
-                  <div className="bg-card p-6 md:p-8 rounded-[32px] md:rounded-[40px] border border-border shadow-2xl relative overflow-hidden">
+                  <div className="bg-card p-6 md:p-8 rounded-[32px] md:rounded-[40px] border border-border shadow-2xl relative overflow-hidden mb-8">
                     <div className="absolute top-0 right-0 p-8 opacity-5">
-                      <LayoutDashboard size={120} />
+                      <RefreshCw size={120} className={cn(isSyncingRef && "animate-spin")} />
                     </div>
-                    <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6 md:gap-8">
+                    <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-4 px-2">
                       <div>
-                        <div className="flex flex-wrap items-center gap-4 mb-2">
-                          <h2 className="text-2xl md:text-4xl font-black text-white tracking-tighter uppercase">Ref Dashboard</h2>
-                          {tournament?.status === 'completed' && (
-                            <span className="bg-green-500/20 text-green-400 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border border-green-500/30">
-                              Tournament Completed
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-sm md:text-base text-muted-foreground font-medium">Manage your assignments and track performance.</p>
+                        <h2 className="text-3xl md:text-4xl font-black text-white tracking-tighter uppercase">Ref Dashboard</h2>
+                        <p className="text-xs md:text-sm text-muted-foreground font-medium">Manage your assignments and track performance.</p>
                       </div>
-                      <button 
-                        onClick={handleManualSyncRef}
-                        disabled={isSyncingRef}
-                        className="w-full md:w-auto bg-primary hover:bg-accent text-white px-6 md:px-8 py-3 md:py-4 rounded-2xl font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-3 shadow-xl shadow-primary/40"
-                      >
-                        <RefreshCw className={cn(isSyncingRef && "animate-spin")} size={18} />
-                        {isSyncingRef ? 'Syncing...' : 'Sync Assignments'}
-                      </button>
+                      {tournament?.status === 'completed' && (
+                        <span className="bg-green-500/20 text-green-400 px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-widest border border-green-500/30 w-fit">
+                          Tournament Completed
+                        </span>
+                      )}
                     </div>
                   </div>
 
@@ -2654,6 +3005,14 @@ function AppContent() {
                             <Clock className="text-yellow-400" size={20} />
                           </div>
                           <h3 className="text-xl font-black text-white uppercase tracking-tight">My Assignments</h3>
+                          <button 
+                            onClick={handleManualSyncRef}
+                            disabled={isSyncingRef}
+                            className="p-2 bg-card border border-border rounded-xl text-muted-foreground hover:text-primary transition-all disabled:opacity-50"
+                            title="Sync Assignments"
+                          >
+                            <RefreshCw className={cn(isSyncingRef && "animate-spin")} size={16} />
+                          </button>
                         </div>
                         <span className="text-[10px] font-mono text-muted-foreground uppercase tracking-widest">
                           {myAssignedMatches.filter(m => {
@@ -2718,6 +3077,22 @@ function AppContent() {
                                       </>
                                     )}
                                   </span>
+                                  {!isSubmitted && (
+                                    <button
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        showConfirm(
+                                          'Ungrab Match',
+                                          'Are you sure you want to ungrab this match?',
+                                          () => assignMatch(m.id, ''),
+                                          'danger'
+                                        );
+                                      }}
+                                      className="text-[8px] px-2 py-1 bg-red-500/10 text-red-500 rounded-lg font-black uppercase tracking-widest hover:bg-red-500/20 transition-all border border-red-500/20"
+                                    >
+                                      Ungrab
+                                    </button>
+                                  )}
                                 </div>
                                 <div className="text-[10px] font-mono text-muted-foreground flex items-center gap-2">
                                   <span className={cn(
@@ -2847,12 +3222,23 @@ function AppContent() {
                           <span className="text-[8px] sm:text-[10px] font-black bg-primary/20 text-primary px-1.5 py-0.5 rounded-full uppercase tracking-widest">MATCH #{currentMatch.id}</span>
                           <span className="text-[8px] sm:text-[10px] font-black text-muted-foreground uppercase tracking-widest">{getMatchStageName(currentMatch)}</span>
                         </div>
-                        <button 
-                          onClick={() => setIsSwapped(!isSwapped)}
-                          className="p-1.5 sm:p-2 bg-card border border-border rounded-lg sm:rounded-xl text-muted-foreground hover:text-primary transition-all"
-                        >
-                          <ArrowLeftRight size={16} />
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button 
+                            onClick={handleManualSyncRef}
+                            disabled={isSyncingRef}
+                            title="Refresh Data"
+                            className="p-1.5 sm:p-2 bg-card border border-border rounded-lg sm:rounded-xl text-muted-foreground hover:text-primary transition-all disabled:opacity-50"
+                          >
+                            <RefreshCw className={cn(isSyncingRef && "animate-spin")} size={16} />
+                          </button>
+                          <button 
+                            onClick={() => setIsSwapped(!isSwapped)}
+                            title="Swap Sides"
+                            className="p-1.5 sm:p-2 bg-card border border-border rounded-lg sm:rounded-xl text-muted-foreground hover:text-primary transition-all"
+                          >
+                            <ArrowLeftRight size={16} />
+                          </button>
+                        </div>
                       </div>
 
                       {/* Main Scorer Container */}
@@ -2925,22 +3311,29 @@ function AppContent() {
                             {/* Bottom Info: SET Control & Sets Won */}
                             <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-border/50">
                               {/* SET Control - Left Side */}
-                              <div className="flex items-center gap-2 bg-background/60 px-2 py-1 rounded-xl border border-border shadow-sm">
-                                <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mr-1">Sets</span>
-                                <button 
-                                  onClick={() => handleSetCurrentSet(Math.max(1, currentSet - 1))}
-                                  className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-primary/50 transition-colors"
-                                >
-                                  -
-                                </button>
-                                <span className="text-sm font-black text-white w-4 text-center">{currentSet}</span>
-                                <button 
-                                  onClick={() => handleSetCurrentSet(currentSet + 1)}
-                                  className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-primary/50 transition-colors"
-                                >
-                                  +
-                                </button>
-                              </div>
+                              {userProfile?.role === 'admin' ? (
+                                <div className="flex items-center gap-2 bg-background/60 px-2 py-1 rounded-xl border border-border shadow-sm">
+                                  <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mr-1">Sets</span>
+                                  <button 
+                                    onClick={() => handleSetCurrentSet(Math.max(1, currentSet - 1))}
+                                    className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-primary/50 transition-colors"
+                                  >
+                                    -
+                                  </button>
+                                  <span className="text-sm font-black text-white w-4 text-center">{currentSet}</span>
+                                  <button 
+                                    onClick={() => handleSetCurrentSet(currentSet + 1)}
+                                    className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-primary/50 transition-colors"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-2 bg-background/60 px-3 py-1 rounded-xl border border-border shadow-sm">
+                                  <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mr-1">Sets</span>
+                                  <span className="text-sm font-black text-white">{currentSet}</span>
+                                </div>
+                              )}
 
                               {/* Sets Won - Right Side */}
                               <div className="flex items-center gap-2 flex-row-reverse">
@@ -3069,22 +3462,29 @@ function AppContent() {
                               </div>
 
                               {/* Cap Control - Right Side */}
-                              <div className="flex items-center gap-2 bg-background/60 px-2 py-1 rounded-xl border border-border shadow-sm">
-                                <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mr-1">Cap</span>
-                                <button 
-                                  onClick={() => handleSetPointCap(Math.max(1, pointCap - 1))}
-                                  className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-red-500/50 transition-colors"
-                                >
-                                  -
-                                </button>
-                                <span className="text-sm font-black text-white w-4 text-center">{pointCap}</span>
-                                <button 
-                                  onClick={() => handleSetPointCap(pointCap + 1)}
-                                  className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-red-500/50 transition-colors"
-                                >
-                                  +
-                                </button>
-                              </div>
+                              {userProfile?.role === 'admin' ? (
+                                <div className="flex items-center gap-2 bg-background/60 px-2 py-1 rounded-xl border border-border shadow-sm">
+                                  <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mr-1">Cap</span>
+                                  <button 
+                                    onClick={() => handleSetPointCap(Math.max(1, pointCap - 1))}
+                                    className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-red-500/50 transition-colors"
+                                  >
+                                    -
+                                  </button>
+                                  <span className="text-sm font-black text-white w-4 text-center">{pointCap}</span>
+                                  <button 
+                                    onClick={() => handleSetPointCap(pointCap + 1)}
+                                    className="w-7 h-7 bg-background border border-border rounded-lg flex items-center justify-center text-sm text-muted-foreground hover:text-white hover:border-red-500/50 transition-colors"
+                                  >
+                                    +
+                                  </button>
+                                </div>
+                              ) : (
+                                <div className="flex items-center gap-2 bg-background/60 px-3 py-1 rounded-xl border border-border shadow-sm">
+                                  <span className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mr-1">Cap</span>
+                                  <span className="text-sm font-black text-white">{pointCap}</span>
+                                </div>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -3103,13 +3503,16 @@ function AppContent() {
                       </div>
 
                       {/* Match Feedback */}
-                      <div className="px-2 sm:px-0 mt-4">
-                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-2 block">Match Feedback / Notes</label>
+                      <div className="px-2 sm:px-0 mt-6 pt-6 border-t border-border/50">
+                        <div className="flex items-center gap-2 mb-3">
+                          <MessageSquare size={14} className="text-primary" />
+                          <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest block">Match Feedback & Notes</label>
+                        </div>
                         <textarea
                           value={matchFeedback}
                           onChange={(e) => setMatchFeedback(e.target.value)}
-                          placeholder="Add any feedback or notes about this match..."
-                          className="w-full bg-card border border-border rounded-xl p-3 text-xs text-white placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary/50 min-h-[80px] resize-none"
+                          placeholder="Add any feedback, penalties, or special notes about this match..."
+                          className="w-full bg-card/50 border border-border rounded-2xl p-4 text-xs text-white placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/30 min-h-[100px] resize-none transition-all shadow-inner"
                         />
                       </div>
 
@@ -3318,15 +3721,28 @@ function AppContent() {
                         {u.username}
                         {getRefereeLabel(u.uid)}
                         {(userProfile?.role === 'admin' || userProfile?.permissions?.can_manage_users) && (
-                          <button 
-                            onClick={() => {
-                              setEditingUser(u);
-                              setIsUserModalOpen(true);
-                            }}
-                            className="text-primary hover:text-primary/80 transition-colors"
-                          >
-                            <Edit size={12} />
-                          </button>
+                          <div className="flex items-center gap-1 ml-1">
+                            <button 
+                              onClick={() => {
+                                setEditingUser(u);
+                                setIsUserModalOpen(true);
+                              }}
+                              className="text-primary hover:text-primary/80 transition-colors p-1"
+                              title="Edit User"
+                            >
+                              <Edit size={12} />
+                            </button>
+                            <button 
+                              onClick={() => {
+                                setUserToDelete(u);
+                                setIsDeleteModalOpen(true);
+                              }}
+                              className="text-red-500 hover:text-red-400 transition-colors p-1"
+                              title="Delete User"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
                         )}
                       </div>
                     ))}
@@ -3473,18 +3889,18 @@ function AppContent() {
               </div>
 
               {/* Ops Tabs */}
-              <div className="flex items-center gap-2 md:gap-4 mb-2">
+              <div className="flex flex-wrap items-center gap-2 mb-6 bg-card/50 p-1.5 rounded-2xl border border-border/50">
                 {(userProfile?.role === 'admin' || userProfile?.permissions?.can_assign_matches) && (
                   <button 
                     onClick={() => setOpsTab('TOURNAMENTS')}
                     className={cn(
-                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      "flex-1 min-w-[120px] py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2",
                       opsTab === 'TOURNAMENTS' 
-                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
-                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                        ? "bg-primary text-white shadow-lg shadow-primary/20" 
+                        : "text-muted-foreground hover:text-white hover:bg-white/5"
                     )}
                   >
-                    <Trophy size={18} />
+                    <Trophy size={14} />
                     Tournaments
                   </button>
                 )}
@@ -3492,13 +3908,13 @@ function AppContent() {
                   <button 
                     onClick={() => setOpsTab('ASSIGNMENTS')}
                     className={cn(
-                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      "flex-1 min-w-[120px] py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2",
                       opsTab === 'ASSIGNMENTS' 
-                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
-                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                        ? "bg-primary text-white shadow-lg shadow-primary/20" 
+                        : "text-muted-foreground hover:text-white hover:bg-white/5"
                     )}
                   >
-                    <Sword size={18} />
+                    <Sword size={14} />
                     Assignments
                   </button>
                 )}
@@ -3506,27 +3922,27 @@ function AppContent() {
                   <button 
                     onClick={() => setOpsTab('LOGGED')}
                     className={cn(
-                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      "flex-1 min-w-[120px] py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2",
                       opsTab === 'LOGGED' 
-                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
-                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                        ? "bg-primary text-white shadow-lg shadow-primary/20" 
+                        : "text-muted-foreground hover:text-white hover:bg-white/5"
                     )}
                   >
-                    <History size={18} />
-                    Logged Matches
+                    <History size={14} />
+                    Logs
                   </button>
                 )}
                 {(userProfile?.role === 'admin' || userProfile?.permissions?.can_view_logs) && (
                   <button 
                     onClick={() => setOpsTab('STANDINGS')}
                     className={cn(
-                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2",
+                      "flex-1 min-w-[120px] py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2",
                       opsTab === 'STANDINGS' 
-                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
-                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                        ? "bg-primary text-white shadow-lg shadow-primary/20" 
+                        : "text-muted-foreground hover:text-white hover:bg-white/5"
                     )}
                   >
-                    <BarChart3 size={18} />
+                    <BarChart3 size={14} />
                     Standings
                   </button>
                 )}
@@ -3534,58 +3950,87 @@ function AppContent() {
                   <button 
                     onClick={() => setOpsTab('USERS')}
                     className={cn(
-                      "flex-1 py-3 md:py-4 rounded-2xl font-black text-[10px] md:text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-2 md:gap-3 border-2 relative",
+                      "flex-1 min-w-[120px] py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2 relative",
                       opsTab === 'USERS' 
-                        ? "bg-primary border-primary/50 text-white shadow-lg shadow-primary/40" 
-                        : "bg-card border-border text-muted-foreground hover:border-primary/30"
+                        ? "bg-primary text-white shadow-lg shadow-primary/20" 
+                        : "text-muted-foreground hover:text-white hover:bg-white/5"
                     )}
                   >
-                    <Users size={18} />
-                    Users & Roles
+                    <Users size={14} />
+                    Users
                     {allTempRefRequests.filter(r => r.status === 'pending').length > 0 && (
-                      <span className="absolute -top-2 -right-2 w-5 h-5 bg-yellow-500 text-black text-[10px] font-black rounded-full flex items-center justify-center border-2 border-background animate-pulse">
+                      <span className="absolute -top-1 -right-1 w-4 h-4 bg-yellow-500 text-black text-[8px] font-black rounded-full flex items-center justify-center border-2 border-background">
                         {allTempRefRequests.filter(r => r.status === 'pending').length}
                       </span>
                     )}
+                  </button>
+                )}
+                {userProfile?.role === 'admin' && (
+                  <button 
+                    onClick={() => setOpsTab('LEGACY_SCAN')}
+                    className={cn(
+                      "flex-1 min-w-[120px] py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2",
+                      opsTab === 'LEGACY_SCAN' 
+                        ? "bg-primary text-white shadow-lg shadow-primary/20" 
+                        : "text-muted-foreground hover:text-white hover:bg-white/5"
+                    )}
+                  >
+                    <History size={14} />
+                    Scan
                   </button>
                 )}
               </div>
 
               {opsTab === 'TOURNAMENTS' && (
                 <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                  {/* Create Tournament */}
-                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden p-6">
-                    <div className="flex items-center gap-3 mb-6">
-                      <div className="p-2 bg-primary/20 rounded-lg">
-                        <Trophy className="text-primary" size={24} />
+                  {/* Create Tournament Toggle */}
+                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                    <button 
+                      onClick={() => setShowCreateTournament(!showCreateTournament)}
+                      className="w-full p-6 flex items-center justify-between hover:bg-white/5 transition-colors"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 bg-primary/20 rounded-lg">
+                          <Trophy className="text-primary" size={20} />
+                        </div>
+                        <h3 className="text-lg font-black text-white uppercase tracking-tight">Create New Tournament</h3>
                       </div>
-                      <h3 className="text-xl font-black text-white uppercase tracking-tight">Create New Tournament</h3>
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Tournament Name</label>
-                        <input 
-                          type="text"
-                          value={newTournamentName}
-                          onChange={(e) => setNewTournamentName(e.target.value)}
-                          placeholder="e.g. Summer Slam 2026"
-                          className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all"
-                        />
+                      <div className={cn("transition-transform duration-300", showCreateTournament ? "rotate-180" : "")}>
+                        <ChevronRight size={20} className="text-muted-foreground rotate-90" />
                       </div>
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Final Stage Type</label>
-                        <select 
-                          value={newTournamentType}
-                          onChange={(e) => setNewTournamentType(e.target.value)}
-                          className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all appearance-none"
-                        >
-                          <option value="single elimination">Single Elimination</option>
-                          <option value="double elimination">Double Elimination</option>
-                          <option value="round robin">Round Robin</option>
-                          <option value="swiss">Swiss</option>
-                        </select>
-                      </div>
-                    </div>
+                    </button>
+
+                    {showCreateTournament && (
+                      <motion.div 
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: 'auto' }}
+                        className="p-6 pt-0 border-t border-border/50"
+                      >
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6 mt-6">
+                          <div className="space-y-2">
+                            <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Tournament Name</label>
+                            <input 
+                              type="text"
+                              value={newTournamentName}
+                              onChange={(e) => setNewTournamentName(e.target.value)}
+                              placeholder="e.g. Summer Slam 2026"
+                              className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all"
+                            />
+                          </div>
+                          <div className="space-y-2">
+                            <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Final Stage Type</label>
+                            <select 
+                              value={newTournamentType}
+                              onChange={(e) => setNewTournamentType(e.target.value)}
+                              className="w-full bg-background border border-border rounded-xl px-4 py-3 text-sm text-white focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all appearance-none"
+                            >
+                              <option value="single elimination">Single Elimination</option>
+                              <option value="double elimination">Double Elimination</option>
+                              <option value="round robin">Round Robin</option>
+                              <option value="swiss">Swiss</option>
+                            </select>
+                          </div>
+                        </div>
 
                     <div className="mb-6 p-4 bg-background/50 border border-border rounded-2xl">
                       <label className="flex items-center gap-3 cursor-pointer group">
@@ -3650,14 +4095,16 @@ function AppContent() {
                       )}
                     </div>
 
-                    <button
-                      onClick={handleCreateTournament}
-                      disabled={isCreatingTournament || !newTournamentName.trim()}
-                      className="w-full bg-primary text-white py-4 rounded-2xl font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-3 shadow-lg shadow-primary/40 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
-                    >
-                      {isCreatingTournament ? <RefreshCw className="animate-spin" size={18} /> : <Plus size={18} />}
-                      {isCreatingTournament ? 'Creating...' : 'Create Tournament on Challonge'}
-                    </button>
+                        <button
+                          onClick={handleCreateTournament}
+                          disabled={isCreatingTournament || !newTournamentName.trim()}
+                          className="w-full bg-primary text-white py-4 rounded-2xl font-black text-xs uppercase tracking-widest transition-all flex items-center justify-center gap-3 shadow-lg shadow-primary/40 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50"
+                        >
+                          {isCreatingTournament ? <RefreshCw className="animate-spin" size={18} /> : <Plus size={18} />}
+                          {isCreatingTournament ? 'Creating...' : 'Create Tournament on Challonge'}
+                        </button>
+                      </motion.div>
+                    )}
                   </div>
 
                   {/* Current Tournament Management */}
@@ -3712,52 +4159,52 @@ function AppContent() {
                         {/* Clash Integration */}
                         <div className="space-y-4">
                           <div className="flex items-center justify-between">
-                            <h4 className="text-xs font-black text-white uppercase tracking-widest flex items-center gap-2">
-                              <Layout size={16} className="text-blue-400" />
+                            <h4 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
+                              <Layout size={18} className="text-blue-400" />
                               Clash Sync
                             </h4>
                             <div className="flex gap-2">
                               <button
                                 onClick={fetchWpPlayers}
                                 disabled={isFetchingWp}
-                                className="p-2 bg-background border border-border rounded-lg text-blue-400 hover:border-blue-400/30 transition-all disabled:opacity-50"
+                                className="p-2.5 bg-background border border-border rounded-xl text-blue-400 hover:border-blue-400/30 transition-all disabled:opacity-50"
                                 title="Fetch Players"
                               >
-                                <RefreshCw className={cn(isFetchingWp && "animate-spin")} size={16} />
+                                <RefreshCw className={cn(isFetchingWp && "animate-spin")} size={18} />
                               </button>
                               {tournament.status === 'completed' && (
                                 <button
                                   onClick={syncToClash}
                                   disabled={isSyncingToWp}
-                                  className="px-4 py-2 bg-green-500/10 text-green-500 border border-green-500/20 rounded-full font-black text-[10px] uppercase tracking-widest hover:bg-green-500/20 transition-all flex items-center gap-2"
+                                  className="px-6 py-2.5 bg-green-500/10 text-green-500 border border-green-500/20 rounded-full font-black text-xs uppercase tracking-widest hover:bg-green-500/20 transition-all flex items-center gap-2"
                                 >
-                                  {isSyncingToWp ? <RefreshCw size={12} className="animate-spin" /> : <Send size={12} />}
+                                  {isSyncingToWp ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
                                   Sync Results to Site
                                 </button>
                               )}
                             </div>
                           </div>
 
-                          <div className="bg-background border border-border rounded-2xl overflow-hidden">
-                            <div className="p-4 border-b border-border space-y-4 bg-white/5">
+                          <div className="bg-background border border-border rounded-2xl overflow-hidden shadow-inner">
+                            <div className="p-5 border-b border-border space-y-5 bg-white/5">
                               <div className="flex items-center justify-between">
-                                <span className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Available Clash Players</span>
+                                <span className="text-xs font-black text-muted-foreground uppercase tracking-widest">Available Clash Players</span>
                                 <button
                                   onClick={bulkAddWpPlayers}
                                   disabled={isSyncing || selectedWpPlayers.length === 0}
-                                  className="px-3 py-1 bg-primary text-white rounded-full font-black text-[10px] uppercase tracking-widest transition-all disabled:opacity-50"
+                                  className="px-4 py-1.5 bg-primary text-white rounded-full font-black text-xs uppercase tracking-widest transition-all disabled:opacity-50 shadow-lg shadow-primary/20"
                                 >
                                   Add Selected ({selectedWpPlayers.length})
                                 </button>
                               </div>
 
-                              <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-1.5">
-                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">League</label>
+                              <div className="grid grid-cols-2 gap-5">
+                                <div className="space-y-2">
+                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">League</label>
                                   <select
                                     value={selectedLeagueId}
                                     onChange={(e) => setSelectedLeagueId(e.target.value)}
-                                    className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                                    className="w-full bg-background border border-border rounded-xl px-4 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
                                   >
                                     <option value="">Select League</option>
                                     {(Array.isArray(wpLeagues) ? wpLeagues : []).map(l => (
@@ -3765,12 +4212,12 @@ function AppContent() {
                                     ))}
                                   </select>
                                 </div>
-                                <div className="space-y-1.5">
-                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Season</label>
+                                <div className="space-y-2">
+                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Season</label>
                                   <select
                                     value={selectedSeasonId}
                                     onChange={(e) => setSelectedSeasonId(e.target.value)}
-                                    className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                                    className="w-full bg-background border border-border rounded-xl px-4 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
                                   >
                                     <option value="">Select Season</option>
                                     {(Array.isArray(wpSeasons) ? wpSeasons : []).map(s => (
@@ -3780,28 +4227,33 @@ function AppContent() {
                                 </div>
                               </div>
                             </div>
-                            <div className="h-48 overflow-y-auto p-4 grid grid-cols-2 gap-2">
+                            <div className="h-64 overflow-y-auto p-5 grid grid-cols-1 sm:grid-cols-2 gap-3 bg-black/20">
                               {(Array.isArray(wpPlayers) ? wpPlayers : []).map(p => (
                                 <label key={p.id} className={cn(
-                                  "flex items-center gap-2 p-2 rounded-lg cursor-pointer transition-all border",
+                                  "flex items-center gap-3 p-3 rounded-xl cursor-pointer transition-all border",
                                   selectedWpPlayers.includes(p.id)
-                                    ? "bg-primary/10 border-primary"
+                                    ? "bg-primary/10 border-primary shadow-sm"
                                     : "bg-card border-border hover:border-primary/30"
                                 )}>
-                                  <input
-                                    type="checkbox"
-                                    checked={selectedWpPlayers.includes(p.id)}
-                                    onChange={(e) => {
-                                      if (e.target.checked) setSelectedWpPlayers([...selectedWpPlayers, p.id]);
-                                      else setSelectedWpPlayers(selectedWpPlayers.filter(id => id !== p.id));
-                                    }}
-                                    className="w-3 h-3 rounded border-border text-primary focus:ring-primary bg-card"
-                                  />
-                                  <span className="text-[8px] font-black text-white uppercase tracking-tight truncate">{p.name}</span>
+                                  <div className="relative flex items-center justify-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={selectedWpPlayers.includes(p.id)}
+                                      onChange={(e) => {
+                                        if (e.target.checked) setSelectedWpPlayers([...selectedWpPlayers, p.id]);
+                                        else setSelectedWpPlayers(selectedWpPlayers.filter(id => id !== p.id));
+                                      }}
+                                      className="w-5 h-5 rounded-lg border-border text-primary focus:ring-primary bg-background transition-all"
+                                    />
+                                    {selectedWpPlayers.includes(p.id) && (
+                                      <Check className="absolute pointer-events-none text-primary" size={14} />
+                                    )}
+                                  </div>
+                                  <span className="text-xs font-black text-white uppercase tracking-tight truncate">{p.name}</span>
                                 </label>
                               ))}
                               {(!Array.isArray(wpPlayers) || wpPlayers.length === 0) && (
-                                <p className="col-span-2 text-center py-8 text-[10px] text-muted-foreground font-bold uppercase tracking-widest">
+                                <p className="col-span-full text-center py-12 text-xs text-muted-foreground font-bold uppercase tracking-widest italic">
                                   No players fetched yet
                                 </p>
                               )}
@@ -3809,23 +4261,23 @@ function AppContent() {
                           </div>
 
                           {unlinkedPlayers.length > 0 && (
-                            <div className="p-4 bg-yellow-500/5 border border-yellow-500/20 rounded-2xl">
-                              <div className="flex items-center gap-2 mb-2">
-                                <AlertCircle className="text-yellow-500" size={14} />
-                                <span className="text-[8px] font-black text-yellow-500 uppercase tracking-widest">Unlinked Players ({unlinkedPlayers.length})</span>
+                            <div className="p-5 bg-yellow-500/5 border border-yellow-500/20 rounded-2xl">
+                              <div className="flex items-center gap-2 mb-3">
+                                <AlertCircle className="text-yellow-500" size={16} />
+                                <span className="text-[10px] font-black text-yellow-500 uppercase tracking-widest">Unlinked Players ({unlinkedPlayers.length})</span>
                               </div>
-                              <div className="flex flex-wrap gap-2">
-                                {unlinkedPlayers.slice(0, 3).map(p => (
+                              <div className="flex flex-wrap gap-2.5">
+                                {unlinkedPlayers.slice(0, 5).map(p => (
                                   <button
                                     key={p.id}
                                     onClick={() => createWpPlayer(p.name)}
-                                    className="px-2 py-1 bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 rounded-lg font-black text-[8px] uppercase tracking-widest hover:bg-yellow-500/20 transition-all"
+                                    className="px-3 py-1.5 bg-yellow-500/10 border border-yellow-500/20 text-yellow-500 rounded-xl font-black text-[10px] uppercase tracking-widest hover:bg-yellow-500/20 transition-all"
                                   >
                                     + {p.name}
                                   </button>
                                 ))}
-                                {unlinkedPlayers.length > 3 && (
-                                  <span className="text-[8px] font-bold text-muted-foreground">+{unlinkedPlayers.length - 3} more</span>
+                                {unlinkedPlayers.length > 5 && (
+                                  <span className="text-[10px] font-bold text-muted-foreground self-center ml-2">+{unlinkedPlayers.length - 5} more</span>
                                 )}
                               </div>
                             </div>
@@ -4198,7 +4650,18 @@ function AppContent() {
                                 <td className="px-8 py-6">
                                   <div className="flex items-center gap-3">
                                     <span className="text-xs font-black text-muted-foreground/50 w-4">#{idx + 1}</span>
-                                    <span className="text-lg font-black text-white">{p.name}</span>
+                                    <div className="flex items-center gap-2">
+                                      <span className="text-lg font-black text-white">{p.name}</span>
+                                      {Array.isArray(wpPlayers) && !wpPlayers.some(wp => wp.name.toLowerCase() === p.name.toLowerCase()) && (
+                                        <button 
+                                          onClick={() => createWpPlayer(p.name)}
+                                          className="p-1 bg-primary/10 text-primary hover:bg-primary/20 rounded border border-primary/20 transition-all"
+                                          title="Create Player in WordPress"
+                                        >
+                                          <UserPlus size={12} />
+                                        </button>
+                                      )}
+                                    </div>
                                   </div>
                                 </td>
                                 <td className="px-8 py-6">
@@ -4316,119 +4779,396 @@ function AppContent() {
                     </div>
                   </div>
                 </div>
+              ) : opsTab === 'LEGACY_SCAN' ? (
+                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden p-8">
+                    <div className="flex items-center gap-4 mb-8">
+                      <div className="p-3 bg-primary/20 rounded-2xl">
+                        <History className="text-primary" size={32} />
+                      </div>
+                      <div>
+                        <h3 className="text-2xl font-black text-white uppercase tracking-tight">Legacy Event Scan</h3>
+                        <p className="text-sm text-muted-foreground">Consolidate past event data with AI matching and sync to Clash stats.</p>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                      {/* Upload Section */}
+                      <div className="lg:col-span-4 space-y-6">
+                        <div className="p-8 bg-background/50 border-2 border-dashed border-border rounded-3xl flex flex-col items-center justify-center gap-4 hover:border-primary/50 transition-all group relative overflow-hidden">
+                          <input 
+                            type="file" 
+                            accept=".xlsx, .xls, .csv" 
+                            onChange={handleExcelUpload}
+                            className="absolute inset-0 opacity-0 cursor-pointer z-10" 
+                            id="bulk-excel-upload"
+                          />
+                          <div className="p-4 bg-primary/10 rounded-full group-hover:bg-primary/20 transition-all">
+                            <Upload className="text-primary" size={24} />
+                          </div>
+                          <div className="text-center">
+                            <span className="block text-sm font-bold text-white uppercase tracking-widest mb-1">
+                              {bulkUploadFile ? bulkUploadFile.name : 'Upload Legacy Scan'}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground uppercase tracking-widest">XLSX, XLS, or CSV</span>
+                          </div>
+                        </div>
+
+                        {bulkUploadData.length > 0 && (
+                          <div className="space-y-4 p-6 bg-muted/20 rounded-3xl border border-border">
+                            <div className="flex items-center justify-between mb-2">
+                              <div className="flex items-center gap-2">
+                                <BarChart3 size={14} className="text-primary" />
+                                <span className="text-[10px] font-black text-white uppercase tracking-widest">
+                                  {bulkUploadData.length} Records Found
+                                </span>
+                              </div>
+                            </div>
+                            
+                            <button 
+                              onClick={handleAiMatch}
+                              disabled={isAiMatching || wpPlayers.length === 0}
+                              className="w-full flex items-center justify-center gap-2 py-3 bg-primary/10 hover:bg-primary/20 text-primary rounded-xl text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
+                            >
+                              {isAiMatching ? <RefreshCw className="animate-spin" size={14} /> : <Zap size={14} />}
+                              {Object.keys(aiMatches).length > 0 ? 'Re-run AI Matching' : 'Consolidate with AI'}
+                            </button>
+
+                            <div className="pt-4 border-t border-border/50">
+                              <div className="grid grid-cols-2 gap-4 mb-6">
+                                <div className="space-y-2">
+                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">League</label>
+                                  <select 
+                                    value={selectedLeagueId}
+                                    onChange={(e) => setSelectedLeagueId(e.target.value)}
+                                    className="w-full bg-background border border-border rounded-xl px-3 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                                  >
+                                    <option value="">Select League</option>
+                                    {wpLeagues.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
+                                  </select>
+                                </div>
+                                <div className="space-y-2">
+                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Season</label>
+                                  <select 
+                                    value={selectedSeasonId}
+                                    onChange={(e) => setSelectedSeasonId(e.target.value)}
+                                    className="w-full bg-background border border-border rounded-xl px-3 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                                  >
+                                    <option value="">Select Season</option>
+                                    {wpSeasons.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+                                  </select>
+                                </div>
+                              </div>
+
+                              <button 
+                                onClick={handleBulkSyncToClash}
+                                disabled={isSyncingBulk || bulkUploadData.length === 0 || Object.keys(confirmedMatches).length === 0}
+                                className="w-full bg-primary hover:bg-primary/80 disabled:opacity-50 text-white py-4 rounded-2xl font-black text-sm uppercase tracking-widest shadow-lg shadow-primary/40 transition-all flex items-center justify-center gap-3"
+                              >
+                                {isSyncingBulk ? <RefreshCw className="animate-spin" size={20} /> : <Send size={20} />}
+                                Sync to Clash Site
+                              </button>
+                              {Object.keys(confirmedMatches).length === 0 && Object.keys(aiMatches).length > 0 && (
+                                <p className="text-[10px] text-amber-400 text-center mt-3 uppercase font-bold tracking-widest animate-pulse">
+                                  Confirm matches before syncing
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* AI Consolidation Results */}
+                      <div className="lg:col-span-8 flex flex-col gap-6">
+                        <div className="bg-background/30 rounded-3xl border border-border overflow-hidden flex flex-col h-[500px]">
+                          <div className="p-6 border-b border-border flex items-center justify-between bg-muted/10">
+                            <div className="flex items-center gap-3">
+                              <Zap size={16} className="text-primary" />
+                              <h4 className="text-[10px] font-black text-white uppercase tracking-widest">AI Consolidation Results</h4>
+                            </div>
+                            {Object.keys(aiMatches).length > 0 && (
+                              <div className="flex items-center gap-4">
+                                <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest">
+                                  {Object.keys(confirmedMatches).length} / {Object.keys(aiMatches).length} Confirmed
+                                </span>
+                                <button 
+                                  onClick={() => {
+                                    const all: Record<string, string> = {};
+                                    Object.entries(aiMatches).forEach(([k, v]) => all[k] = v.match);
+                                    setConfirmedMatches(all);
+                                  }}
+                                  className="text-[9px] font-black text-primary uppercase tracking-widest hover:underline"
+                                >
+                                  Confirm All
+                                </button>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex-1 overflow-y-auto p-6 space-y-3 custom-scrollbar">
+                            {Object.keys(aiMatches).length > 0 ? (
+                              Object.entries(aiMatches).map(([original, match]) => {
+                                const isConfirmed = confirmedMatches[original] === match.match;
+                                return (
+                                  <div key={original} className={cn(
+                                    "p-4 rounded-2xl border transition-all flex items-center justify-between gap-6",
+                                    isConfirmed ? "bg-primary/5 border-primary/30" : "bg-card/50 border-border"
+                                  )}>
+                                    <div className="flex-1 min-w-0">
+                                      <div className="flex items-center gap-2 mb-1">
+                                        <span className="text-[8px] font-black text-muted-foreground uppercase tracking-widest">Scanned Name</span>
+                                        <span className="h-px flex-1 bg-border/30"></span>
+                                      </div>
+                                      <div className="flex items-center gap-2 mb-3">
+                                        <p className="text-xs font-bold text-white truncate">{original}</p>
+                                        {Array.isArray(wpPlayers) && !wpPlayers.some(p => p.name.toLowerCase() === original.toLowerCase()) && (
+                                          <button 
+                                            onClick={() => createWpPlayer(original)}
+                                            className="p-1 bg-primary/10 text-primary hover:bg-primary/20 rounded border border-primary/20 transition-all"
+                                            title="Create Player in WordPress"
+                                          >
+                                            <UserPlus size={10} />
+                                          </button>
+                                        )}
+                                      </div>
+                                      
+                                      <div className="flex items-center gap-3">
+                                        <div className="flex-1">
+                                          <div className="flex items-center gap-2 mb-1">
+                                            <span className="text-[8px] font-black text-primary uppercase tracking-widest">Suggested Match</span>
+                                          </div>
+                                          <div className="flex items-center gap-2">
+                                            <select 
+                                              value={confirmedMatches[original] || match.match}
+                                              onChange={(e) => setConfirmedMatches(prev => ({ ...prev, [original]: e.target.value }))}
+                                              className="flex-1 bg-background border border-border rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-primary"
+                                            >
+                                              {wpPlayers.map(p => <option key={p.id} value={p.name}>{p.name}</option>)}
+                                            </select>
+                                          </div>
+                                        </div>
+                                        <div className="text-right">
+                                          <div className="text-[8px] font-black text-muted-foreground uppercase tracking-widest mb-1">Confidence</div>
+                                          <div className={cn(
+                                            "text-[10px] font-black uppercase tracking-widest",
+                                            match.confidence > 0.8 ? "text-green-400" : "text-amber-400"
+                                          )}>
+                                            {Math.round(match.confidence * 100)}%
+                                          </div>
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    <div className="flex flex-col gap-2">
+                                      {isConfirmed ? (
+                                        <div className="flex items-center gap-2 text-green-400">
+                                          <CheckCircle2 size={20} />
+                                          <span className="text-[8px] font-black uppercase tracking-widest">Confirmed</span>
+                                        </div>
+                                      ) : (
+                                        <button 
+                                          onClick={() => setConfirmedMatches(prev => ({ ...prev, [original]: match.match }))}
+                                          className="px-4 py-2 bg-primary text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-primary/80 transition-all"
+                                        >
+                                          Confirm
+                                        </button>
+                                      )}
+                                      {!isConfirmed && (
+                                        <button 
+                                          onClick={() => {
+                                            const newMatch = prompt("Enter correct player name:", match.match);
+                                            if (newMatch) {
+                                              setConfirmedMatches(prev => ({ ...prev, [original]: newMatch }));
+                                            }
+                                          }}
+                                          className="text-[8px] font-black text-muted-foreground uppercase tracking-widest hover:text-white transition-colors"
+                                        >
+                                          Manual Edit
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                );
+                              })
+                            ) : (
+                              <div className="h-full flex flex-col items-center justify-center text-center p-12 opacity-40">
+                                <div className="p-6 bg-muted/20 rounded-full mb-4">
+                                  <Zap size={48} className="text-muted-foreground" />
+                                </div>
+                                <h5 className="text-sm font-black text-white uppercase tracking-widest mb-2">No Scan Results</h5>
+                                <p className="text-xs text-muted-foreground max-w-[200px]">
+                                  Upload a legacy sheet and run AI matching to consolidate player data.
+                                </p>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Data Preview */}
+                        {bulkUploadData.length > 0 && (
+                          <div className="bg-background/30 rounded-3xl border border-border overflow-hidden">
+                            <div className="p-4 border-b border-border bg-muted/10 flex items-center gap-2">
+                              <Layout size={14} className="text-muted-foreground" />
+                              <h4 className="text-[10px] font-black text-white uppercase tracking-widest">Scanned Data Preview</h4>
+                            </div>
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left border-collapse">
+                                <thead>
+                                  <tr className="bg-muted/30 border-b border-border">
+                                    {Object.keys(bulkUploadData[0]).map(key => (
+                                      <th key={key} className="px-4 py-3 text-[8px] font-black text-muted-foreground uppercase tracking-widest">{key}</th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-border">
+                                  {bulkUploadData.slice(0, 5).map((row, i) => (
+                                    <tr key={i} className="hover:bg-card/30 transition-colors">
+                                      {Object.values(row).map((val: any, j) => (
+                                        <td key={j} className="px-4 py-2 text-[10px] text-white/70">{String(val)}</td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
               ) : opsTab === 'USERS' ? (
                 <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                  {/* Temporary Referee Requests */}
+                  {/* Temporary Referee Requests Toggle */}
                   {userProfile?.role === 'admin' && (
                     <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
-                      <div className="p-6 border-b border-border flex justify-between items-center">
+                      <button 
+                        onClick={() => setShowCreateUser(!showCreateUser)}
+                        className="w-full p-6 flex items-center justify-between hover:bg-white/5 transition-colors"
+                      >
                         <div className="flex items-center gap-3">
                           <div className="p-2 bg-primary/20 rounded-lg">
-                            <UserPlus className="text-yellow-400" size={24} />
+                            <UserPlus className="text-yellow-400" size={20} />
                           </div>
-                          <h3 className="text-xl font-black text-white uppercase tracking-tight">Temporary Referee Requests</h3>
+                          <h3 className="text-lg font-black text-white uppercase tracking-tight">Temporary Referee Requests</h3>
                         </div>
-                        <div className="text-[10px] bg-background border border-border px-3 py-1 rounded-full font-bold text-muted-foreground uppercase tracking-widest">
-                          {allTempRefRequests.filter(r => r.status === 'pending').length} PENDING
+                        <div className="flex items-center gap-4">
+                          <div className="text-[10px] bg-background border border-border px-3 py-1 rounded-full font-bold text-muted-foreground uppercase tracking-widest">
+                            {allTempRefRequests.filter(r => r.status === 'pending').length} PENDING
+                          </div>
+                          <div className={cn("transition-transform duration-300", showCreateUser ? "rotate-180" : "")}>
+                            <ChevronRight size={20} className="text-muted-foreground rotate-90" />
+                          </div>
                         </div>
-                      </div>
+                      </button>
                       
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse">
-                          <thead>
-                            <tr className="border-b border-border bg-muted/30">
-                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Name</th>
-                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Type</th>
-                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Requested At</th>
-                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Status</th>
-                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest text-right">Actions</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-border">
-                            {allTempRefRequests.map(request => (
-                              <tr 
-                                key={request.id} 
-                                className={cn(
-                                  "hover:bg-card/30 transition-colors relative",
-                                  request.status === 'pending' && "bg-yellow-500/[0.03] border-l-2 border-yellow-500/50"
+                      {showCreateUser && (
+                        <motion.div 
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          className="border-t border-border/50"
+                        >
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse">
+                              <thead>
+                                <tr className="border-b border-border bg-muted/30">
+                                  <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Name</th>
+                                  <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Type</th>
+                                  <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Requested At</th>
+                                  <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">Status</th>
+                                  <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest text-right">Actions</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-border">
+                                {allTempRefRequests.map(request => (
+                                  <tr 
+                                    key={request.id} 
+                                    className={cn(
+                                      "hover:bg-card/30 transition-colors relative",
+                                      request.status === 'pending' && "bg-yellow-500/[0.03] border-l-2 border-yellow-500/50"
+                                    )}
+                                  >
+                                    <td className="px-8 py-6">
+                                      <div className="flex items-center gap-2">
+                                        {request.status === 'pending' && (
+                                          <span className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse shadow-[0_0_8px_rgba(250,204,21,0.5)]" />
+                                        )}
+                                        <span className="text-sm font-black text-white uppercase">{request.name}</span>
+                                      </div>
+                                    </td>
+                                    <td className="px-8 py-6">
+                                      <span className={cn(
+                                        "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
+                                        request.isRemoteSignIn ? "bg-blue-500/10 text-blue-400" : "bg-purple-500/10 text-purple-400"
+                                      )}>
+                                        {request.isRemoteSignIn ? `Remote: ${request.name}` : 'New Temp Ref'}
+                                      </span>
+                                    </td>
+                                    <td className="px-8 py-6">
+                                      <span className="text-xs font-mono text-muted-foreground">
+                                        {request.createdAt instanceof Timestamp ? request.createdAt.toDate().toLocaleString() : 'N/A'}
+                                      </span>
+                                    </td>
+                                    <td className="px-8 py-6">
+                                      <span className={cn(
+                                        "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
+                                        request.status === 'pending' ? "bg-yellow-500/10 text-yellow-400" :
+                                        request.status === 'approved' ? "bg-green-500/10 text-green-400" :
+                                        "bg-red-500/10 text-red-400"
+                                      )}>
+                                        {request.status}
+                                      </span>
+                                    </td>
+                                    <td className="px-8 py-6 text-right">
+                                      <div className="flex justify-end gap-2">
+                                        {request.status === 'pending' && (
+                                          <>
+                                            <button 
+                                              onClick={() => handleDenyTempRef(request)}
+                                              className="p-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-all"
+                                              title="Deny Request"
+                                            >
+                                              <X size={16} />
+                                            </button>
+                                            <button 
+                                              onClick={() => handleApproveTempRef(request)}
+                                              className="p-2 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded-lg transition-all"
+                                              title="Approve Request"
+                                            >
+                                              <Check size={16} />
+                                            </button>
+                                          </>
+                                        )}
+                                        <button 
+                                          onClick={() => {
+                                            showConfirm(
+                                              'Remove Request',
+                                              `Are you sure you want to remove the request from ${request.name}?`,
+                                              () => handleRemoveTempRef(request),
+                                              'danger'
+                                            );
+                                          }}
+                                          className="p-2 bg-muted/50 text-muted-foreground hover:bg-red-500/20 hover:text-red-400 rounded-lg transition-all"
+                                          title="Remove Request"
+                                        >
+                                          <Trash2 size={16} />
+                                        </button>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                                {allTempRefRequests.length === 0 && (
+                                  <tr>
+                                    <td colSpan={5} className="px-8 py-12 text-center text-muted-foreground italic">
+                                      No temporary referee requests found.
+                                    </td>
+                                  </tr>
                                 )}
-                              >
-                                <td className="px-8 py-6">
-                                  <div className="flex items-center gap-2">
-                                    {request.status === 'pending' && (
-                                      <span className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse shadow-[0_0_8px_rgba(250,204,21,0.5)]" />
-                                    )}
-                                    <span className="text-sm font-black text-white uppercase">{request.name}</span>
-                                  </div>
-                                </td>
-                                <td className="px-8 py-6">
-                                  <span className={cn(
-                                    "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
-                                    request.isRemoteSignIn ? "bg-blue-500/10 text-blue-400" : "bg-purple-500/10 text-purple-400"
-                                  )}>
-                                    {request.isRemoteSignIn ? `Remote: ${request.name}` : 'New Temp Ref'}
-                                  </span>
-                                </td>
-                                <td className="px-8 py-6">
-                                  <span className="text-xs font-mono text-muted-foreground">
-                                    {request.createdAt instanceof Timestamp ? request.createdAt.toDate().toLocaleString() : 'N/A'}
-                                  </span>
-                                </td>
-                                <td className="px-8 py-6">
-                                  <span className={cn(
-                                    "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
-                                    request.status === 'pending' ? "bg-yellow-500/10 text-yellow-400" :
-                                    request.status === 'approved' ? "bg-green-500/10 text-green-400" :
-                                    "bg-red-500/10 text-red-400"
-                                  )}>
-                                    {request.status}
-                                  </span>
-                                </td>
-                                <td className="px-8 py-6 text-right">
-                                  <div className="flex justify-end gap-2">
-                                    {request.status === 'pending' && (
-                                      <>
-                                        <button 
-                                          onClick={() => handleDenyTempRef(request)}
-                                          className="p-2 bg-red-500/10 text-red-400 hover:bg-red-500/20 rounded-lg transition-all"
-                                          title="Deny Request"
-                                        >
-                                          <X size={16} />
-                                        </button>
-                                        <button 
-                                          onClick={() => handleApproveTempRef(request)}
-                                          className="p-2 bg-green-500/10 text-green-400 hover:bg-green-500/20 rounded-lg transition-all"
-                                          title="Approve Request"
-                                        >
-                                          <Check size={16} />
-                                        </button>
-                                      </>
-                                    )}
-                                    <button 
-                                      onClick={() => {
-                                        if (confirm(`Are you sure you want to remove the request from ${request.name}?`)) {
-                                          handleRemoveTempRef(request);
-                                        }
-                                      }}
-                                      className="p-2 bg-muted/50 text-muted-foreground hover:bg-red-500/20 hover:text-red-400 rounded-lg transition-all"
-                                      title="Remove Request"
-                                    >
-                                      <Trash2 size={16} />
-                                    </button>
-                                  </div>
-                                </td>
-                              </tr>
-                            ))}
-                            {allTempRefRequests.length === 0 && (
-                              <tr>
-                                <td colSpan={5} className="px-8 py-12 text-center text-muted-foreground italic">
-                                  No temporary referee requests found.
-                                </td>
-                              </tr>
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
+                              </tbody>
+                            </table>
+                          </div>
+                        </motion.div>
+                      )}
                     </div>
                   )}
 
@@ -4582,6 +5322,81 @@ function AppContent() {
                       )}
                     </div>
                   </div>
+
+                  {/* API Usage Statistics */}
+                  {userProfile?.role === 'admin' && (
+                    <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
+                      <div className="p-6 border-b border-border flex justify-between items-center">
+                        <div className="flex items-center gap-3">
+                          <div className="p-2 bg-primary/20 rounded-lg">
+                            <BarChart3 className="text-yellow-400" size={24} />
+                          </div>
+                          <h3 className="text-xl font-black text-white uppercase tracking-tight">API Usage Statistics</h3>
+                        </div>
+                        <div className="text-[10px] bg-background border border-border px-3 py-1 rounded-full font-bold text-muted-foreground uppercase tracking-widest">
+                          {apiUsage.length} USERS TRACKED
+                        </div>
+                      </div>
+                      
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr className="border-b border-border bg-muted/30">
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest">User</th>
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest text-center">Challonge</th>
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest text-center">WordPress</th>
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest text-center">Discord</th>
+                              <th className="px-8 py-4 text-[10px] font-black text-muted-foreground uppercase tracking-widest text-right">Last Active</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-border">
+                            {apiUsage.sort((a, b) => getTimestampSeconds(b.lastActive) - getTimestampSeconds(a.lastActive)).map(usage => (
+                              <tr key={usage.id} className="hover:bg-card/30 transition-colors">
+                                <td className="px-8 py-6">
+                                  <div className="flex items-center gap-3">
+                                    <div className="w-8 h-8 bg-background rounded-lg flex items-center justify-center border border-border">
+                                      <User size={14} className="text-muted-foreground" />
+                                    </div>
+                                    <div>
+                                      <p className="text-sm font-black text-white uppercase tracking-tight">{usage.username}</p>
+                                      <p className="text-[8px] text-muted-foreground uppercase tracking-widest font-bold">{usage.id}</p>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="px-8 py-6 text-center">
+                                  <span className="text-sm font-mono font-black text-yellow-400 bg-yellow-400/10 px-3 py-1 rounded-full">
+                                    {usage.challongeCount || 0}
+                                  </span>
+                                </td>
+                                <td className="px-8 py-6 text-center">
+                                  <span className="text-sm font-mono font-black text-blue-400 bg-blue-400/10 px-3 py-1 rounded-full">
+                                    {usage.wordpressCount || 0}
+                                  </span>
+                                </td>
+                                <td className="px-8 py-6 text-center">
+                                  <span className="text-sm font-mono font-black text-purple-400 bg-purple-400/10 px-3 py-1 rounded-full">
+                                    {usage.discordCount || 0}
+                                  </span>
+                                </td>
+                                <td className="px-8 py-6 text-right">
+                                  <span className="text-xs font-mono text-muted-foreground">
+                                    {usage.lastActive instanceof Timestamp ? usage.lastActive.toDate().toLocaleString() : 'N/A'}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                            {apiUsage.length === 0 && (
+                              <tr>
+                                <td colSpan={5} className="px-8 py-12 text-center text-muted-foreground italic">
+                                  No API usage data recorded yet.
+                                </td>
+                              </tr>
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden">
@@ -4609,8 +5424,8 @@ function AppContent() {
                       let lastP2 = 0;
                       
                       const sortedLogs = [...logs].sort((a, b) => {
-                        const t1 = a.timestamp?.seconds || 0;
-                        const t2 = b.timestamp?.seconds || 0;
+                        const t1 = getTimestampSeconds(a.timestamp);
+                        const t2 = getTimestampSeconds(b.timestamp);
                         return t1 - t2;
                       });
 
@@ -4682,6 +5497,17 @@ function AppContent() {
                               <p className="text-xl font-black text-yellow-400 mt-1">{displayS2}</p>
                             </div>
                           </div>
+                          
+                          {assignment?.feedback && (
+                            <div className="mb-4 p-3 bg-white/5 rounded-xl border border-white/5">
+                              <div className="flex items-center gap-2 mb-1">
+                                <MessageSquare size={10} className="text-primary" />
+                                <span className="text-[8px] font-black text-muted-foreground uppercase tracking-widest">Referee Feedback</span>
+                              </div>
+                              <p className="text-[10px] text-white/80 leading-relaxed italic">"{assignment.feedback}"</p>
+                            </div>
+                          )}
+
                           <div className="pt-4 border-t border-border flex justify-between items-center">
                             <div className="flex items-center gap-2">
                               <div className="w-6 h-6 bg-card rounded-full flex items-center justify-center border border-border">
@@ -5064,6 +5890,189 @@ function AppContent() {
                       className="flex-1 bg-red-500 hover:bg-red-600 text-white px-6 py-3 rounded-xl font-bold transition-all flex items-center justify-center gap-2"
                     >
                       Delete
+                    </button>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* Settings Modal */}
+        <AnimatePresence>
+          {isSettingsOpen && (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
+              <motion.div 
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setIsSettingsOpen(false)}
+                className="absolute inset-0 bg-background/80 backdrop-blur-sm"
+              />
+              <motion.div 
+                initial={{ scale: 0.9, opacity: 0, y: 20 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.9, opacity: 0, y: 20 }}
+                className="relative bg-card border border-border rounded-[32px] p-8 w-full max-w-md shadow-2xl overflow-hidden"
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between mb-8">
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 bg-primary/20 rounded-xl">
+                      <Settings className="text-primary" size={24} />
+                    </div>
+                    <h3 className="text-2xl font-black text-white uppercase tracking-tight">System Settings</h3>
+                  </div>
+                  <button 
+                    onClick={() => setIsSettingsOpen(false)}
+                    className="p-2 hover:bg-white/5 rounded-full text-muted-foreground hover:text-white transition-all"
+                  >
+                    <X size={24} />
+                  </button>
+                </div>
+
+                <div className="space-y-6">
+                  {/* User Profile Section */}
+                  <div className="bg-white/5 rounded-2xl p-4 border border-white/5">
+                    <div className="flex items-center gap-4 mb-4">
+                      <div className="w-12 h-12 bg-primary/20 rounded-full flex items-center justify-center text-primary font-black text-xl">
+                        {userProfile?.username?.charAt(0).toUpperCase() || 'U'}
+                      </div>
+                      <div>
+                        <h4 className="text-white font-bold">{userProfile?.username || 'User'}</h4>
+                        <p className="text-xs text-muted-foreground">{userProfile?.email || 'No email'}</p>
+                      </div>
+                      <div className="ml-auto">
+                        <span className="px-2 py-1 bg-primary/10 text-primary text-[10px] font-black rounded uppercase tracking-widest">
+                          {userProfile?.role || 'User'}
+                        </span>
+                      </div>
+                    </div>
+                    <button 
+                      onClick={() => {
+                        setIsSettingsOpen(false);
+                        handleLogout();
+                      }}
+                      className="w-full flex items-center justify-center gap-2 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-500 rounded-xl text-sm font-bold transition-all"
+                    >
+                      <LogOut size={16} />
+                      Sign Out
+                    </button>
+                  </div>
+
+                  {/* System Status Section */}
+                  <div className="space-y-3">
+                    <h4 className="text-[10px] font-black text-muted-foreground uppercase tracking-widest px-1">System Status</h4>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="bg-white/5 rounded-xl p-3 border border-white/5 flex items-center gap-3">
+                        <div className="p-2 bg-green-500/10 rounded-lg">
+                          <Database className="text-green-500" size={16} />
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-muted-foreground font-bold uppercase">Database</p>
+                          <p className="text-xs text-white font-bold">Connected</p>
+                        </div>
+                      </div>
+                      <div className="bg-white/5 rounded-xl p-3 border border-white/5 flex items-center gap-3">
+                        <div className="p-2 bg-blue-500/10 rounded-lg">
+                          <Globe className="text-blue-500" size={16} />
+                        </div>
+                        <div>
+                          <p className="text-[10px] text-muted-foreground font-bold uppercase">WP API</p>
+                          <p className="text-xs text-white font-bold">Online</p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Admin Quick Links */}
+                  {userProfile?.role === 'admin' && (
+                    <div className="space-y-3">
+                      <h4 className="text-[10px] font-black text-muted-foreground uppercase tracking-widest px-1">Admin Quick Links</h4>
+                      <div className="grid grid-cols-1 gap-2">
+                        <button 
+                          onClick={() => {
+                            setViewMode('OPS');
+                            setOpsTab('USERS');
+                            setIsSettingsOpen(false);
+                          }}
+                          className="flex items-center justify-between p-3 bg-white/5 hover:bg-white/10 rounded-xl border border-white/5 transition-all group"
+                        >
+                          <div className="flex items-center gap-3">
+                            <Users size={16} className="text-muted-foreground group-hover:text-primary transition-colors" />
+                            <span className="text-sm font-bold text-white">Manage Users</span>
+                          </div>
+                          <ChevronRight size={16} className="text-muted-foreground" />
+                        </button>
+                        <button 
+                          onClick={() => {
+                            setViewMode('OPS');
+                            setOpsTab('TOURNAMENTS');
+                            setIsSettingsOpen(false);
+                          }}
+                          className="flex items-center justify-between p-3 bg-white/5 hover:bg-white/10 rounded-xl border border-white/5 transition-all group"
+                        >
+                          <div className="flex items-center gap-3">
+                            <Trophy size={16} className="text-muted-foreground group-hover:text-primary transition-colors" />
+                            <span className="text-sm font-bold text-white">Tournaments</span>
+                          </div>
+                          <ChevronRight size={16} className="text-muted-foreground" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* App Info */}
+                  <div className="pt-4 border-t border-white/5 text-center">
+                    <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">Clash Stats Pro v1.2.0</p>
+                  </div>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+
+        {/* Generic Confirm Modal */}
+        <AnimatePresence>
+          {confirmModal.isOpen && (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+              <motion.div
+                initial={{ scale: 0.9, opacity: 0, y: 20 }}
+                animate={{ scale: 1, opacity: 1, y: 0 }}
+                exit={{ scale: 0.9, opacity: 0, y: 20 }}
+                className="relative bg-card border border-border rounded-[32px] p-8 w-full max-w-md shadow-2xl"
+              >
+                <div className="flex flex-col items-center text-center">
+                  <div className={cn(
+                    "w-16 h-16 rounded-2xl flex items-center justify-center mb-6",
+                    confirmModal.variant === 'danger' ? "bg-red-500/10" : "bg-primary/10"
+                  )}>
+                    {confirmModal.variant === 'danger' ? (
+                      <Trash2 className="text-red-500" size={32} />
+                    ) : (
+                      <CheckCircle2 className="text-primary" size={32} />
+                    )}
+                  </div>
+                  <h3 className="text-2xl font-black text-white mb-2 uppercase tracking-tight">{confirmModal.title}</h3>
+                  <p className="text-muted-foreground mb-8 text-sm">
+                    {confirmModal.message}
+                  </p>
+                  
+                  <div className="flex gap-3 w-full">
+                    <button 
+                      onClick={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))}
+                      className="flex-1 bg-background hover:bg-card border border-border text-white px-6 py-3 rounded-xl font-bold transition-all"
+                    >
+                      {confirmModal.cancelText || 'Cancel'}
+                    </button>
+                    <button 
+                      onClick={confirmModal.onConfirm}
+                      className={cn(
+                        "flex-1 text-white px-6 py-3 rounded-xl font-bold transition-all flex items-center justify-center gap-2",
+                        confirmModal.variant === 'danger' ? "bg-red-500 hover:bg-red-600" : "bg-primary hover:bg-primary/80"
+                      )}
+                    >
+                      {confirmModal.confirmText || 'Confirm'}
                     </button>
                   </div>
                 </div>

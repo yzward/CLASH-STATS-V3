@@ -1,10 +1,13 @@
 import { Participant, Match, Tournament } from '../types';
-import { incrementChallongeApiCount } from '../firebase';
+import { incrementChallongeApiCount, logApiUsage } from '../firebase';
 
-async function fetchFromBackend(endpoint: string, options: RequestInit = {}) {
+async function fetchFromBackend(endpoint: string, options: RequestInit = {}, user?: { uid: string, username: string } | null) {
   // Increment the counter in Firestore
-  // We don't await it to avoid blocking the API call
-  incrementChallongeApiCount().catch(err => console.error("Error incrementing API count:", err));
+  if (user) {
+    logApiUsage(user, 'challonge').catch(err => console.error("Error logging API usage:", err));
+  } else {
+    incrementChallongeApiCount().catch(err => console.error("Error incrementing API count:", err));
+  }
 
   const response = await fetch(`/api/challonge/${endpoint}`, {
     ...options,
@@ -27,10 +30,10 @@ async function fetchFromBackend(endpoint: string, options: RequestInit = {}) {
   }
 }
 
-export async function syncTournament(tournamentId: string): Promise<Tournament> {
+export async function syncTournament(tournamentId: string, user?: { uid: string, username: string } | null): Promise<Tournament> {
   try {
     const url = `tournaments/${tournamentId}?include_participants=1&include_matches=1`;
-    const result = await fetchFromBackend(url);
+    const result = await fetchFromBackend(url, {}, user);
     
     if (result && result.tournament) {
       const t = result.tournament;
@@ -62,7 +65,7 @@ export async function syncTournament(tournamentId: string): Promise<Tournament> 
   throw new Error('Tournament not found');
 }
 
-export async function updateMatchResult(tournamentId: string | number, matchId: string | number, score1: number, score2: number, winnerId: number): Promise<void> {
+export async function updateMatchResult(tournamentId: string | number, matchId: string | number, score1: number, score2: number, winnerId: number, user?: { uid: string, username: string } | null): Promise<void> {
   const url = `tournaments/${tournamentId}/matches/${matchId}`;
   
   const body = {
@@ -78,13 +81,13 @@ export async function updateMatchResult(tournamentId: string | number, matchId: 
       'Content-Type': 'application/json'
     },
     body: JSON.stringify(body)
-  });
+  }, user);
 }
 
-export async function reopenMatch(tournamentId: string | number, matchId: string | number): Promise<void> {
+export async function reopenMatch(tournamentId: string | number, matchId: string | number, user?: { uid: string, username: string } | null): Promise<void> {
   const url = `tournaments/${tournamentId}/matches/${matchId}/reopen`;
   
   await fetchFromBackend(url, {
     method: 'POST'
-  });
+  }, user);
 }

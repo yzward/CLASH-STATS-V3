@@ -51,6 +51,14 @@ export interface MatchAssignment {
   setsToWin?: number;
   pointCap?: number;
   feedback?: string;
+  score1?: number;
+  score2?: number;
+  setsWon1?: number;
+  setsWon2?: number;
+  warning1?: number;
+  warning2?: number;
+  history?: any[];
+  historyIndex?: number;
 }
 
 export interface UserProfile {

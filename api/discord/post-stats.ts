@@ -5,7 +5,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { eventName, eventUrl, standings, totals, includeTop3, includeTop10, overallStandings, includeChallongeLink, mode } = req.body;
+  const { eventName, eventUrl, clashUrl, standings, totals, includeTop3, includeTop10, overallStandings, includeChallongeLink, mode } = req.body;
   const webhookUrl = process.env.DISCORD_WEBHOOK_URL;
 
   if (!webhookUrl) {
@@ -27,13 +27,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     // Featured Top 10 (Detailed)
-    const featuredStandings = displayStandings.slice(0, 10).map((s: any, i: number) => {
+    let featuredStandings = displayStandings.slice(0, 10).map((s: any, i: number) => {
       const rankIndicator = medals[i] || `**${i + 1}.**`;
       const stats = `\`${s.wins || 0}W-${s.losses || 0}L\` • \`${s.points || 0} pts\``;
       const details = `\`BUR:${s.bur || 0} | EXT:${s.ext || 0} | OVR:${s.ovr || 0} | SPN:${s.spn || 0} | PEN:${s.pen || 0}\``;
       
       return `${rankIndicator} **${s.name || 'Unknown'}**\n${stats}\n${details}\n${divider}`;
     }).join('\n');
+
+    // Add Link to clash website at the end of the list
+    if (featuredStandings && clashUrl) {
+      featuredStandings += `\n- **[View full stats on Clash Website](${clashUrl})**`;
+    }
 
     // Compact 11+ (High Density)
     const remainingStandings = displayStandings.slice(10).map((s: any, i: number) => {
@@ -56,9 +61,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (displayStandings.length > 0) {
-      let standingsTitle = "🥇 Top 10 Standings";
-      if (includeTop3) standingsTitle = "🥇 Top 3 Standings";
-      else if (!includeTop10 && displayStandings.length > 10) standingsTitle = "🥇 Tournament Standings";
+      let standingsTitle = "Top 10 ranking spots!";
+      if (includeTop3) standingsTitle = "Top 3 ranking spots!";
+      else if (!includeTop10 && displayStandings.length > 10) standingsTitle = "Tournament Standings";
 
       fields.push({
         name: standingsTitle,
@@ -90,13 +95,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         displayOverall = displayOverall.slice(0, 10);
       }
 
-      const overallFormatted = displayOverall.map((s: any, i: number) => {
+      let overallFormatted = displayOverall.map((s: any, i: number) => {
         const rankIndicator = medals[i] || `**${i + 1}.**`;
         return `${rankIndicator} **${s.name}** • \`${s.points} pts\` (\`${s.wins}W-${s.losses}L\`)`;
       }).join('\n');
 
-      let title = "🌍 Overall Rankings (Top 10)";
-      if (includeTop3) title = "🌍 Overall Rankings (Top 3)";
+      // Add Link to clash website at the end of the list
+      if (overallFormatted && clashUrl) {
+        overallFormatted += `\n- **[View full stats on Clash Website](${clashUrl})**`;
+      }
+
+      let title = "Top 10 ranking spots!";
+      if (includeTop3) title = "Top 3 ranking spots!";
       else if (!includeTop10 && displayOverall.length > 10) title = "🌍 Overall Rankings";
 
       fields.push({
@@ -109,7 +119,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   let content = "";
   if (includeChallongeLink && eventUrl) {
-    content = `Stay up to date with the tournament!\n**${eventName}**\n${eventUrl}`;
+    content = `Stay up to date with the action here!\nLINK: ${eventUrl}`;
   }
 
   const embed: any = {

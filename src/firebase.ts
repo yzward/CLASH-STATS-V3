@@ -86,6 +86,29 @@ export const incrementChallongeApiCount = async () => {
   }
 };
 
+/**
+ * Logs API usage for a specific user.
+ */
+export const logApiUsage = async (user: { uid: string, username: string } | null, type: 'challonge' | 'wordpress' | 'discord') => {
+  if (!user) return;
+  const usageRef = doc(db, 'api_usage', user.uid);
+  try {
+    const field = `${type}Count`;
+    await setDoc(usageRef, {
+      uid: user.uid,
+      username: user.username,
+      [field]: increment(1),
+      lastActive: serverTimestamp()
+    }, { merge: true });
+    
+    if (type === 'challonge') {
+      await incrementChallongeApiCount();
+    }
+  } catch (error) {
+    console.error(`Failed to log ${type} API usage for ${user.username}:`, error);
+  }
+};
+
 // Validate Connection to Firestore
 async function testConnection() {
   try {
