@@ -1,3 +1,13 @@
+export type TournamentProvider = 'challonge' | 'startgg';
+
+export interface TournamentService {
+  syncTournament(id: string, user?: { uid: string, username: string } | null): Promise<Tournament>;
+  updateMatchResult(tournamentId: string | number, matchId: string | number, score1: number, score2: number, winnerId: number, user?: { uid: string, username: string } | null): Promise<void>;
+  reopenMatch(tournamentId: string | number, matchId: string | number, user?: { uid: string, username: string } | null): Promise<void>;
+  scanTournaments(user?: { uid: string, username: string } | null): Promise<any[]>;
+  parseTournamentId(input: string, communityId?: string): { id: string, communityId?: string };
+}
+
 export interface Participant {
   id: number;
   name: string;
@@ -15,6 +25,8 @@ export interface Match {
   winConditions?: string; // e.g., "2x BUR, 1xEXT"
   round: number;
   group_id: number | null;
+  player1_entrant_id?: number | string | null;
+  player2_entrant_id?: number | string | null;
 }
 
 export interface Tournament {

@@ -85,8 +85,9 @@ import {
   limit,
   Timestamp
 } from 'firebase/firestore';
-import { syncTournament, updateMatchResult, reopenMatch } from './services/challongeService';
-import { Tournament, Match, Participant, MatchLog, MatchAssignment, UserProfile, CustomRole } from './types';
+import * as challongeService from './services/challongeService';
+import * as startggService from './services/startggService';
+import { Tournament, Match, Participant, MatchLog, MatchAssignment, UserProfile, CustomRole, TournamentProvider } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Logo } from './components/Logo';
 import { Toaster, toast } from 'sonner';
@@ -148,6 +149,12 @@ function AppContent() {
   const [showCreateTournament, setShowCreateTournament] = useState(false);
   const [showCreateUser, setShowCreateUser] = useState(false);
   const [tournamentId, setTournamentId] = useState('');
+  const [tournamentProvider, setTournamentProvider] = useState<TournamentProvider>('challonge');
+
+  const getService = useMemo(() => {
+    return tournamentProvider === 'challonge' ? challongeService : startggService;
+  }, [tournamentProvider]);
+
   const [communityId, setCommunityId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [allTournaments, setAllTournaments] = useState<Tournament[]>([]);
@@ -1446,42 +1453,13 @@ function AppContent() {
   };
 
   const handleSync = async () => {
-    let id = tournamentId.trim();
-    let community = communityId.trim();
+    const { id, communityId: newCommunityId } = getService.parseTournamentId(tournamentId, communityId);
     
-    // Extract ID if full URL is pasted
-    if (id.includes('challonge.com/')) {
-      try {
-        const urlStr = id.startsWith('http') ? id : `https://${id}`;
-        const url = new URL(urlStr);
-        const parts = url.pathname.replace(/^\/|\/$/g, '').split('/');
-        const hostnameParts = url.hostname.split('.');
-        const subdomain = hostnameParts.length > 2 ? hostnameParts[0] : null;
-        
-        if (subdomain && subdomain !== 'www' && subdomain !== 'challonge') {
-          // Case: [community].challonge.com/[tournament id]
-          id = parts[0];
-          community = community || subdomain; // Use subdomain from URL if community box is empty
-        } else if (parts.length > 1 && (url.hostname === 'challonge.com' || url.hostname === 'www.challonge.com')) {
-          // Case: challonge.com/[community]/[tournament id]
-          id = parts[1];
-          community = community || parts[0];
-        } else {
-          // Case: challonge.com/[tournament id]
-          id = parts[0];
-        }
-      } catch (e) {
-        // Fallback to simple split if URL parsing fails
-        id = id.split('challonge.com/').pop()?.split('?')[0] || id;
-      }
-    }
-
-    // If community is provided, prefix the ID for the API call
-    if (community && !id.startsWith(`${community}-`)) {
-      id = `${community}-${id}`;
+    if (newCommunityId && newCommunityId !== communityId) {
+      setCommunityId(newCommunityId);
     }
     
-    console.log('Syncing tournament with ID:', id);
+    console.log(`Syncing ${tournamentProvider} tournament with ID:`, id);
     
     if (!id) return;
     setIsSyncing(true);
@@ -1493,8 +1471,8 @@ function AppContent() {
       setSyncProgress('Cleaning up pending assignments...');
       setPendingAssignments({});
 
-      setSyncProgress('Fetching tournament data from Challonge...');
-      const data = await syncTournament(id, getLoggingUser());
+      setSyncProgress(`Fetching tournament data from ${tournamentProvider === 'challonge' ? 'Challonge' : 'Start.gg'}...`);
+      const data = await getService.syncTournament(id, getLoggingUser());
       
       setSyncProgress('Processing participants and matches...');
       setTournament(data);
@@ -1530,23 +1508,19 @@ function AppContent() {
     }
   };
 
-  const handleScanChallonge = async () => {
+  const handleScanTournaments = async () => {
     setIsScanningTournaments(true);
     try {
-      const response = await fetch('/api/challonge/tournaments.json?state=open');
-      if (!response.ok) throw new Error('Failed to scan tournaments');
-      const data = await response.json();
-      // Challonge returns an array of { tournament: { ... } }
-      const list = data.map((item: any) => item.tournament);
+      const list = await getService.scanTournaments(getLoggingUser());
       setScannedTournaments(list);
       if (list.length === 0) {
-        toast.info("No open tournaments found on Challonge");
+        toast.info(`No open tournaments found on ${tournamentProvider === 'challonge' ? 'Challonge' : 'Start.gg'}`);
       } else {
-        toast.success(`Found ${list.length} open tournaments`);
+        toast.success(`Found ${list.length} tournaments`);
       }
     } catch (error: any) {
       console.error('Scan failed:', error);
-      toast.error("Failed to scan Challonge tournaments");
+      toast.error(`Failed to scan ${tournamentProvider === 'challonge' ? 'Challonge' : 'Start.gg'} tournaments`);
     } finally {
       setIsScanningTournaments(false);
     }
@@ -1693,10 +1667,10 @@ function AppContent() {
         const idToSync = tournamentId || activeTournament.url.split('/').pop() || activeTournament.id.toString();
         if (idToSync) {
           try {
-            const data = await syncTournament(idToSync, getLoggingUser());
+            const data = await getService.syncTournament(idToSync, getLoggingUser());
             setTournament(data);
           } catch (e) {
-            console.error("Failed to sync from Challonge during ref refresh:", e);
+            console.error(`Failed to sync from ${tournamentProvider === 'challonge' ? 'Challonge' : 'Start.gg'} during ref refresh:`, e);
             // We still have the Firestore data, so we don't fail completely
           }
         }
@@ -1874,7 +1848,7 @@ function AppContent() {
     const assignment = assignments.find(a => a.matchId === matchId);
     if (assignment?.id) {
       try {
-        await reopenMatch(tournament.id, matchId, getLoggingUser());
+        await getService.reopenMatch(tournament.id, matchId, getLoggingUser());
         try {
           await updateDoc(doc(db, 'match_assignments', assignment.id), {
             status: 'logged'
@@ -1987,7 +1961,7 @@ function AppContent() {
           reportScore2 = setsWon2 > setsWon1 ? currentPointCap : p2;
         }
         
-        await updateMatchResult(tournament.id, currentMatch.id, reportScore1, reportScore2, winnerId, getLoggingUser());
+        await getService.updateMatchResult(tournament.id, currentMatch.id, reportScore1, reportScore2, winnerId, getLoggingUser());
       }
       
       // Update assignment status
@@ -3572,6 +3546,27 @@ function AppContent() {
                   </div>
                   
                   <div className="space-y-6">
+                    <div className="grid grid-cols-2 gap-2 p-1 bg-background border border-border rounded-2xl">
+                      <button 
+                        onClick={() => setTournamentProvider('challonge')}
+                        className={cn(
+                          "py-2 px-4 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all",
+                          tournamentProvider === 'challonge' ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-white"
+                        )}
+                      >
+                        Challonge
+                      </button>
+                      <button 
+                        onClick={() => setTournamentProvider('startgg')}
+                        className={cn(
+                          "py-2 px-4 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all",
+                          tournamentProvider === 'startgg' ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-white"
+                        )}
+                      >
+                        Start.gg
+                      </button>
+                    </div>
+
                     <div className="grid grid-cols-1 gap-4">
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Tournament ID or URL</label>
@@ -3592,50 +3587,24 @@ function AppContent() {
                             {isSyncing ? <RefreshCw className="animate-spin" size={18} /> : <RefreshCw size={18} />}
                           </button>
                           <button 
-                            onClick={handleScanChallonge}
+                            onClick={handleScanTournaments}
                             disabled={isScanningTournaments}
                             className="bg-background border border-border hover:border-primary/50 text-muted-foreground hover:text-white px-5 rounded-xl font-bold text-sm transition-all flex items-center justify-center min-w-[56px]"
-                            title="Scan Open Tournaments"
+                            title={`Scan ${tournamentProvider === 'challonge' ? 'Challonge' : 'Start.gg'} Tournaments`}
                           >
-                            {isScanningTournaments ? <Search className="animate-spin" size={18} /> : <Search size={18} />}
+                            {isScanningTournaments ? <RefreshCw className="animate-spin" size={18} /> : <Search size={18} />}
                           </button>
                         </div>
 
-                        {scannedTournaments.length > 0 && (
-                          <div className="bg-card/50 border border-border rounded-2xl p-4 space-y-3 mt-4">
-                            <div className="flex items-center justify-between">
-                              <h4 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Open Tournaments</h4>
-                              <button onClick={() => setScannedTournaments([])} className="text-[10px] font-black text-destructive hover:text-destructive/80">Clear</button>
-                            </div>
-                            <div className="space-y-2 max-h-48 overflow-y-auto pr-2 custom-scrollbar">
-                              {scannedTournaments.map((t: any) => (
-                                <div key={t.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-background border border-border hover:border-primary/50 transition-all group">
-                                  <div className="flex-1 min-w-0">
-                                    <div className="text-xs font-bold text-white truncate">{t.name}</div>
-                                    <div className="text-[10px] text-muted-foreground truncate">{t.url}</div>
-                                  </div>
-                                  <button 
-                                    onClick={() => {
-                                      setTournamentId(t.id.toString());
-                                      setScannedTournaments([]);
-                                      toast.success(`Selected: ${t.name}`);
-                                    }}
-                                    className="bg-primary hover:bg-primary/90 text-primary-foreground px-3 py-1.5 rounded-lg text-[10px] font-black transition-all opacity-0 group-hover:opacity-100"
-                                  >
-                                    Link
-                                  </button>
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
                       </div>
                     </div>
 
                     {scannedTournaments.length > 0 && (
                       <div className="space-y-2">
                         <div className="flex items-center justify-between">
-                          <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Open on Challonge</label>
+                          <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">
+                            {tournamentProvider === 'challonge' ? 'Open on Challonge' : 'Your Start.gg Tournaments'}
+                          </label>
                           <button 
                             onClick={() => setScannedTournaments([])}
                             className="text-[10px] font-bold text-red-500 hover:text-red-400 uppercase tracking-widest"
@@ -3643,34 +3612,39 @@ function AppContent() {
                             Clear
                           </button>
                         </div>
-                        <div className="max-h-40 overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent">
+                        <select
+                          className="w-full bg-background/40 border border-border/50 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 text-white appearance-none cursor-pointer"
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (!val) return;
+                            const t = scannedTournaments.find(st => (st.url || st.id || st.slug) === val);
+                            if (!t) return;
+                            
+                            if (tournamentProvider === 'challonge') {
+                              const url = t.url || t.id;
+                              if (url.includes('-')) {
+                                const parts = url.split('-');
+                                setCommunityId(parts[0]);
+                                setTournamentId(parts.slice(1).join('-'));
+                              } else {
+                                setCommunityId('');
+                                setTournamentId(url);
+                              }
+                            } else {
+                              setTournamentId(t.url || t.id || t.slug);
+                            }
+                            setScannedTournaments([]);
+                            toast.success(`Selected: ${t.name}`);
+                          }}
+                          defaultValue=""
+                        >
+                          <option value="" disabled>Select a tournament...</option>
                           {scannedTournaments.map(t => (
-                            <button
-                              key={t.id}
-                              onClick={() => {
-                                setTournamentId(t.url);
-                                // Extract community if present
-                                if (t.url.includes('-')) {
-                                  const parts = t.url.split('-');
-                                  setCommunityId(parts[0]);
-                                  setTournamentId(parts.slice(1).join('-'));
-                                } else {
-                                  setCommunityId('');
-                                  setTournamentId(t.url);
-                                }
-                              }}
-                              className="w-full text-left bg-background/40 hover:bg-background/80 border border-border/50 hover:border-primary/30 p-2.5 rounded-xl transition-all group"
-                            >
-                              <div className="flex items-center justify-between">
-                                <span className="text-xs font-bold text-white group-hover:text-primary transition-colors truncate pr-2">{t.name}</span>
-                                <span className="text-[8px] font-black text-muted-foreground uppercase tracking-widest shrink-0">{t.tournament_type}</span>
-                              </div>
-                              <div className="flex items-center gap-2 mt-1">
-                                <span className="text-[9px] text-muted-foreground truncate">{t.full_challonge_url}</span>
-                              </div>
-                            </button>
+                            <option key={t.id} value={t.url || t.id || t.slug} className="bg-background text-white">
+                              {t.name}
+                            </option>
                           ))}
-                        </div>
+                        </select>
                       </div>
                     )}
 

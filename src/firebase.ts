@@ -89,7 +89,7 @@ export const incrementChallongeApiCount = async () => {
 /**
  * Logs API usage for a specific user.
  */
-export const logApiUsage = async (user: { uid: string, username: string } | null, type: 'challonge' | 'wordpress' | 'discord') => {
+export const logApiUsage = async (user: { uid: string, username: string } | null, type: 'challonge' | 'wordpress' | 'discord' | 'startgg') => {
   if (!user) return;
   const usageRef = doc(db, 'api_usage', user.uid);
   try {

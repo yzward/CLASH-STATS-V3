@@ -680,7 +680,9 @@ async function startServer() {
     const query = new URLSearchParams(req.query as any);
     query.set("api_key", apiKey);
     
-    const url = `https://api.challonge.com/v1/${challongePath}.json?${query.toString()}`;
+    // Ensure the path ends with .json and avoid double .json
+    const fullPath = challongePath.endsWith(".json") ? challongePath : `${challongePath}.json`;
+    const url = `https://api.challonge.com/v1/${fullPath}?${query.toString()}`;
 
     try {
       const response = await fetch(url, {
@@ -711,6 +713,40 @@ async function startServer() {
     } catch (error: any) {
       console.error("Challonge Proxy Error:", error);
       res.status(500).json({ error: "Failed to communicate with Challonge API", details: error.message });
+    }
+  });
+
+  // Start.gg Proxy API
+  app.post("/api/startgg/gql", async (req, res) => {
+    const apiKey = process.env.STARTGG_API_KEY;
+
+    if (!apiKey) {
+      return res.status(500).json({ error: "STARTGG_API_KEY is not configured on the server." });
+    }
+
+    try {
+      const response = await fetch("https://api.start.gg/gql/alpha", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(req.body),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        return res.status(response.status).json({ 
+          error: "Start.gg API Error", 
+          details: errorText 
+        });
+      }
+
+      const data = await response.json();
+      res.status(response.status).json(data);
+    } catch (error: any) {
+      console.error("Start.gg Proxy Error:", error);
+      res.status(500).json({ error: "Failed to communicate with Start.gg API", details: error.message });
     }
   });
 
