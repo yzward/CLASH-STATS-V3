@@ -3,6 +3,7 @@ export interface Participant {
   name: string;
   display_name?: string;
   group_player_ids?: number[];
+  final_rank?: number;
 }
 
 export interface Match {

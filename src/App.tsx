@@ -10,6 +10,7 @@ import {
   History, 
   Download, 
   RefreshCw, 
+  Search,
   CheckCircle2, 
   AlertCircle,
   ShieldAlert,
@@ -142,16 +143,17 @@ function AppContent() {
   };
 
   const [viewMode, setViewMode] = useState<ViewMode>('REF');
-  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'TOURNAMENTS' | 'STANDINGS' | 'LEGACY_SCAN'>('ASSIGNMENTS');
+  const [opsTab, setOpsTab] = useState<'ASSIGNMENTS' | 'LOGGED' | 'USERS' | 'TOURNAMENTS' | 'STANDINGS'>('ASSIGNMENTS');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [showCreateTournament, setShowCreateTournament] = useState(false);
   const [showCreateUser, setShowCreateUser] = useState(false);
-  const [confirmedMatches, setConfirmedMatches] = useState<Record<string, string>>({});
   const [tournamentId, setTournamentId] = useState('');
   const [communityId, setCommunityId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
   const [allTournaments, setAllTournaments] = useState<Tournament[]>([]);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isScanningTournaments, setIsScanningTournaments] = useState(false);
+  const [scannedTournaments, setScannedTournaments] = useState<any[]>([]);
   const [syncProgress, setSyncProgress] = useState<string>('');
   const [bulkParticipantsInput, setBulkParticipantsInput] = useState('');
   const [isAddingParticipants, setIsAddingParticipants] = useState(false);
@@ -286,18 +288,14 @@ function AppContent() {
   const [userToDelete, setUserToDelete] = useState<UserProfile | null>(null);
   const [apiUsage, setApiUsage] = useState<any[]>([]);
   const [isSyncingRef, setIsSyncingRef] = useState(false);
-  const [bulkUploadFile, setBulkUploadFile] = useState<File | null>(null);
-  const [bulkUploadData, setBulkUploadData] = useState<any[]>([]);
   const [isParsingExcel, setIsParsingExcel] = useState(false);
-  const [aiMatches, setAiMatches] = useState<Record<string, { match: string; confidence: number; original: string }>>({});
-  const [isAiMatching, setIsAiMatching] = useState(false);
-  const [isSyncingBulk, setIsSyncingBulk] = useState(false);
   const [isSwapped, setIsSwapped] = useState(false);
   const [confirmModal, setConfirmModal] = useState<{
     isOpen: boolean;
     title: string;
     message: string;
     onConfirm: () => void;
+    onCancel?: () => void;
     confirmText?: string;
     cancelText?: string;
     variant?: 'primary' | 'danger';
@@ -334,53 +332,32 @@ function AppContent() {
     });
   };
 
-  const handleExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    
-    setIsParsingExcel(true);
-    const allData: any[] = [];
-    
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        const data = await new Promise<any[]>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = (evt) => {
-            try {
-              const arrayBuffer = evt.target?.result as ArrayBuffer;
-              const data = new Uint8Array(arrayBuffer);
-              const wb = XLSX.read(data, { type: 'array' });
-              
-              let combined: any[] = [];
-              wb.SheetNames.forEach(sheetName => {
-                const ws = wb.Sheets[sheetName];
-                const sheetData = XLSX.utils.sheet_to_json(ws);
-                if (Array.isArray(sheetData)) {
-                  combined = [...combined, ...sheetData];
-                }
-              });
-              resolve(combined);
-            } catch (err) {
-              reject(err);
-            }
-          };
-          reader.onerror = () => reject(new Error('File reading failed'));
-          reader.readAsArrayBuffer(file);
-        });
-        allData.push(...data);
-      }
-      
-      setBulkUploadData(prev => [...prev, ...allData]);
-      if (files.length > 0) setBulkUploadFile(files[0]);
-      toast.success(`Loaded ${files.length} files with ${allData.length} records total.`);
-    } catch (error) {
-      console.error('Excel Parsing Error:', error);
-      toast.error('Failed to parse one or more files');
-    } finally {
-      setIsParsingExcel(false);
-      e.target.value = ''; // Reset to allow re-uploading same file
-    }
+  const confirmAction = (title: string, message: string, variant: 'primary' | 'danger' = 'primary'): Promise<boolean> => {
+    return new Promise((resolve) => {
+      setConfirmModal({
+        isOpen: true,
+        title,
+        message,
+        onConfirm: () => {
+          setConfirmModal(prev => ({ ...prev, isOpen: false }));
+          resolve(true);
+        },
+        onCancel: () => {
+          resolve(false);
+        },
+        variant
+      });
+    });
+  };
+
+  const getRefereeLabel = (uid: string) => {
+    const now = Date.now();
+    const fiveMinutesAgo = now - 5 * 60 * 1000;
+    const isTemp = allTempRefRequests.some(r => r.uid === uid && r.status === 'approved' && !r.targetUid && (!r.lastActive || r.lastActive.toMillis() > fiveMinutesAgo));
+    const isRemote = allTempRefRequests.some(r => r.targetUid === uid && r.status === 'approved' && (!r.lastActive || r.lastActive.toMillis() > fiveMinutesAgo));
+    if (isTemp) return ' (Temp)';
+    if (isRemote) return ' (Remote)';
+    return '';
   };
 
   const handleParticipantExcelUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -428,131 +405,6 @@ function AppContent() {
     reader.readAsArrayBuffer(file);
   };
 
-  const handleAiMatch = async () => {
-    if (bulkUploadData.length === 0 || wpPlayers.length === 0) {
-      toast.error('Need both upload data and WordPress player list');
-      return;
-    }
-
-    setIsAiMatching(true);
-    try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-      const model = "gemini-3-flash-preview";
-      
-      const playerNamesFromExcel = Array.from(new Set(bulkUploadData.map((row: any) => 
-        row.Player || row.Name || row.player || row.name || Object.values(row)[0]
-      ).filter(Boolean)));
-      
-      const existingPlayerNames = wpPlayers.map(p => p.name);
-
-      const matches: Record<string, { match: string; confidence: number; original: string }> = {};
-
-      // Process in batches to avoid token limits or timeouts
-      const batchSize = 10;
-      for (let i = 0; i < playerNamesFromExcel.length; i += batchSize) {
-        const batch = playerNamesFromExcel.slice(i, i + batchSize);
-        
-        const prompt = `
-          I have a list of player names from an Excel sheet and a list of existing player names in my database.
-          Some names in the Excel sheet might be misspelled versions of existing players.
-          
-          Excel Names: ${JSON.stringify(batch)}
-          Existing Names: ${JSON.stringify(existingPlayerNames)}
-          
-          For each name in the Excel list, find the most likely match in the Existing list if it's a high-confidence match (e.g., spelling error, nickname).
-          If no high-confidence match exists, return null for that name.
-          
-          Return a JSON object where keys are the Excel names and values are objects with "match" (the existing name) and "confidence" (0-1).
-        `;
-
-        const response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              additionalProperties: {
-                type: Type.OBJECT,
-                properties: {
-                  match: { type: Type.STRING },
-                  confidence: { type: Type.NUMBER }
-                },
-                required: ["match", "confidence"]
-              }
-            }
-          }
-        });
-
-        const result = JSON.parse(response.text);
-        Object.assign(matches, result);
-      }
-
-      setAiMatches(matches);
-      
-      // Auto-confirm high confidence matches
-      const autoConfirmed: Record<string, string> = {};
-      Object.entries(matches).forEach(([original, match]) => {
-        if (match.confidence > 0.95) {
-          autoConfirmed[original] = match.match;
-        }
-      });
-      setConfirmedMatches(prev => ({ ...prev, ...autoConfirmed }));
-      
-      toast.success('AI Matching complete. Please review and confirm matches.');
-    } catch (error) {
-      console.error('AI Matching Error:', error);
-      toast.error('AI Matching failed');
-    } finally {
-      setIsAiMatching(false);
-    }
-  };
-
-  const handleBulkSyncToClash = async () => {
-    if (bulkUploadData.length === 0) return;
-    setIsSyncingBulk(true);
-    try {
-      // Group data by event if possible, or just treat as one event
-      // For now, assume it's one event from the sheet
-      const eventName = bulkUploadFile?.name.replace(/\.[^/.]+$/, "") || "Legacy Scanned Event";
-      
-      // Map names using confirmed matches
-      const processedData = bulkUploadData.map((row: any) => {
-        const originalName = row.Player || row.Name || row.player || row.name || Object.values(row)[0];
-        const confirmedMatch = confirmedMatches[originalName];
-        return {
-          ...row,
-          Player: confirmedMatch || originalName
-        };
-      });
-
-      // Send to WordPress
-      const response = await loggedFetch('/api/wordpress/sync-bulk-event', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          eventName,
-          data: processedData,
-          leagueId: selectedLeagueId,
-          seasonId: selectedSeasonId,
-          eventId: selectedEventId
-        })
-      }, 'wordpress');
-
-      if (!response.ok) throw new Error('Failed to sync bulk data');
-      toast.success('Bulk sync successful');
-      setBulkUploadData([]);
-      setBulkUploadFile(null);
-      setAiMatches({});
-      setSelectedEventId('');
-      fetchWpEvents(); // Refresh events list
-    } catch (error) {
-      console.error('Bulk Sync Error:', error);
-      toast.error('Bulk sync failed');
-    } finally {
-      setIsSyncingBulk(false);
-    }
-  };
   const [maxSets, setMaxSets] = useState(3);
   const [refTab, setRefTab] = useState<'DASHBOARD' | 'SCORER'>('DASHBOARD');
   const [showMatchLog, setShowMatchLog] = useState<Record<string, boolean>>({});
@@ -1241,7 +1093,7 @@ function AppContent() {
   };
 
   useEffect(() => {
-    if (opsTab === 'STANDINGS' || opsTab === 'LEGACY_SCAN') {
+    if (opsTab === 'STANDINGS') {
       fetchWpLeagues();
       fetchWpSeasons();
       fetchWpEvents();
@@ -1291,7 +1143,7 @@ function AppContent() {
     if (opsTab === 'STANDINGS' && standingsFilterType === 'PLAYER_LIST') {
       fetchWpPlayerLists();
     }
-    if (opsTab === 'LEGACY_SCAN' || opsTab === 'TOURNAMENTS') {
+    if (opsTab === 'TOURNAMENTS') {
       fetchWpPlayers();
     }
   }, [opsTab, standingsFilterType]);
@@ -1678,6 +1530,28 @@ function AppContent() {
     }
   };
 
+  const handleScanChallonge = async () => {
+    setIsScanningTournaments(true);
+    try {
+      const response = await fetch('/api/challonge/tournaments.json?state=open');
+      if (!response.ok) throw new Error('Failed to scan tournaments');
+      const data = await response.json();
+      // Challonge returns an array of { tournament: { ... } }
+      const list = data.map((item: any) => item.tournament);
+      setScannedTournaments(list);
+      if (list.length === 0) {
+        toast.info("No open tournaments found on Challonge");
+      } else {
+        toast.success(`Found ${list.length} open tournaments`);
+      }
+    } catch (error: any) {
+      console.error('Scan failed:', error);
+      toast.error("Failed to scan Challonge tournaments");
+    } finally {
+      setIsScanningTournaments(false);
+    }
+  };
+
   const handleDeleteTournament = async (tId: number) => {
     showConfirm(
       'Delete Tournament',
@@ -1710,6 +1584,30 @@ function AppContent() {
     const docId = matchId.toString();
     
     try {
+      // Check if already assigned to someone else
+      if (userUid) {
+        const existingAssignment = assignments.find(a => a.matchId === docId);
+        if (existingAssignment && existingAssignment.assignedToUid !== userUid) {
+          const currentAssignee = allUsers.find(u => u.uid === existingAssignment.assignedToUid);
+          const assigneeName = currentAssignee?.username || 'another user';
+          
+          const confirmed = await confirmAction(
+            'Reassign Match?',
+            `This match is already assigned to ${assigneeName}. Do you want to reassign it?`,
+            'danger'
+          );
+          
+          if (!confirmed) return;
+          
+          // Delete previous assignment explicitly as requested
+          try {
+            await deleteDoc(doc(db, path, existingAssignment.id));
+          } catch (err) {
+            console.warn('Could not delete previous assignment:', existingAssignment.id);
+          }
+        }
+      }
+
       // Clean up any stale assignments with old auto-generated IDs for this match
       const staleAssignments = assignments.filter(a => a.matchId === docId && a.id !== docId);
       for (const stale of staleAssignments) {
@@ -2146,7 +2044,7 @@ function AppContent() {
     }
   };
 
-  const recordPoint = async (player: 1 | 2, type: MatchLog['pointType'], pts: number) => {
+  const recordPoint = async (player: 1 | 2, type: MatchLog['pointType'], pts: number, set: number, cap: number) => {
     if (!currentMatch || !tournament || !db || !user) return;
 
     if (tournament.status === 'completed') {
@@ -2157,7 +2055,7 @@ function AppContent() {
     }
 
     // Check if match is already finished (needed sets won)
-    if (setsWon1 >= currentSet || setsWon2 >= currentSet) return;
+    if (setsWon1 >= set || setsWon2 >= set) return;
 
     const p1Name = getPlayerName(currentMatch.player1_id);
     const p2Name = getPlayerName(currentMatch.player2_id);
@@ -2197,11 +2095,11 @@ function AppContent() {
       }
 
       // Check for set win
-      if (newS1 >= pointCap) {
+      if (newS1 >= cap) {
         newSW1++;
         newS1 = 0;
         newS2 = 0;
-      } else if (newS2 >= pointCap) {
+      } else if (newS2 >= cap) {
         newSW2++;
         newS1 = 0;
         newS2 = 0;
@@ -2375,24 +2273,10 @@ function AppContent() {
     return () => clearInterval(interval);
   }, [user, tempRefRequest]);
 
-  const getRefereeLabel = (uid: string) => {
-    const now = Date.now();
-    const fiveMinutesAgo = now - 5 * 60 * 1000;
-    
-    const isTemp = allTempRefRequests.some(r => 
-      r.uid === uid && 
-      r.status === 'approved' && 
-      !r.targetUid &&
-      r.lastActive?.toMillis() > fiveMinutesAgo
-    );
-    const isRemote = allTempRefRequests.some(r => 
-      r.targetUid === uid && 
-      r.status === 'approved' &&
-      r.lastActive?.toMillis() > fiveMinutesAgo
-    );
-    
-    if (isTemp) return <span className="text-[8px] px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded font-black uppercase tracking-widest ml-1.5">Temp</span>;
-    if (isRemote) return <span className="text-[8px] px-1.5 py-0.5 bg-blue-500/10 text-blue-500 rounded font-black uppercase tracking-widest ml-1.5">Remote</span>;
+  const getRefereeBadge = (uid: string) => {
+    const label = getRefereeLabel(uid);
+    if (label === ' (Temp)') return <span className="text-[8px] px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded font-black uppercase tracking-widest ml-1.5">Temp</span>;
+    if (label === ' (Remote)') return <span className="text-[8px] px-1.5 py-0.5 bg-blue-500/10 text-blue-500 rounded font-black uppercase tracking-widest ml-1.5">Remote</span>;
     return null;
   };
 
@@ -2500,15 +2384,22 @@ function AppContent() {
       }
     });
 
-    return Object.values(playerStats).sort((a, b) => 
-      b.points - a.points || 
-      b.wins - a.wins || 
-      b.ext - a.ext || 
-      b.ovr - a.ovr || 
-      b.bur - a.bur || 
-      b.spn - a.spn ||
-      a.pen - b.pen
-    );
+    return Object.values(playerStats).sort((a, b) => {
+      const pA = participants.find(p => p.id.toString() === a.id || p.group_player_ids?.includes(Number(a.id)));
+      const pB = participants.find(p => p.id.toString() === b.id || p.group_player_ids?.includes(Number(b.id)));
+      
+      if (pA?.final_rank && pB?.final_rank) {
+        return pA.final_rank - pB.final_rank;
+      }
+      
+      return b.points - a.points || 
+             b.wins - a.wins || 
+             b.ext - a.ext || 
+             b.ovr - a.ovr || 
+             b.bur - a.bur || 
+             b.spn - a.spn ||
+             a.pen - b.pen;
+    });
   };
 
   const handlePostToDiscord = async () => {
@@ -2748,8 +2639,7 @@ function AppContent() {
       'Point Type': l.pointType,
       'Points Awarded': l.pointsAwarded,
       Referee: (assignableUsers.find(u => u.uid === l.refereeId)?.username || l.refereeId) + 
-               (allTempRefRequests.some(r => r.uid === l.refereeId && r.status === 'approved' && !r.targetUid) ? ' (Temp)' : 
-                allTempRefRequests.some(r => r.targetUid === l.refereeId && r.status === 'approved') ? ' (Remote)' : '')
+               getRefereeLabel(l.refereeId)
     }));
 
     const wb = XLSX.utils.book_new();
@@ -2961,7 +2851,7 @@ function AppContent() {
                   <div className="flex items-center gap-1 mt-0.5">
                     <div className="w-1 h-1 rounded-full bg-green-500 animate-pulse" />
                     <span className="text-[6px] sm:text-[8px] uppercase tracking-widest text-muted-foreground font-bold">
-                      {getRefereeLabel(userProfile?.uid || user.uid)}
+                      {getRefereeBadge(userProfile?.uid || user.uid)}
                     </span>
                   </div>
                 </div>
@@ -3381,22 +3271,22 @@ function AppContent() {
                             {/* Score and Main Actions */}
                             <div className="flex items-center justify-between gap-4 sm:gap-6">
                               <div className="grid grid-cols-3 gap-1.5 sm:gap-2 flex-[1.5]">
-                                <ScoreButton label="EXT" pts={3} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Xtreme', 3)} />
-                                <ScoreButton label="OVR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Over', 2)} />
-                                <ScoreButton label="BUR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Burst', 2)} />
-                                <ScoreButton label="SPN" pts={1} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Spin', 1)} />
+                                <ScoreButton label="EXT" pts={3} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Xtreme', 3, currentSet, pointCap)} />
+                                <ScoreButton label="OVR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Over', 2, currentSet, pointCap)} />
+                                <ScoreButton label="BUR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Burst', 2, currentSet, pointCap)} />
+                                <ScoreButton label="SPN" pts={1} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Spin', 1, currentSet, pointCap)} />
                                 <ScoreButton 
                                   label="WRN" 
                                   pts={0} 
                                   variant="blue" 
-                                  onClick={() => recordPoint(isSwapped ? 2 : 1, 'Warning', 0)} 
+                                  onClick={() => recordPoint(isSwapped ? 2 : 1, 'Warning', 0, currentSet, pointCap)} 
                                   className="bg-amber-500/10 border-amber-500/30 text-amber-500 hover:bg-amber-500/20"
                                 />
                                 <ScoreButton 
                                   label="PEN" 
                                   pts={1} 
                                   variant="blue" 
-                                  onClick={() => recordPoint(isSwapped ? 2 : 1, 'Penalty', 1)} 
+                                  onClick={() => recordPoint(isSwapped ? 2 : 1, 'Penalty', 1, currentSet, pointCap)} 
                                   className="bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20"
                                 />
                               </div>
@@ -3504,22 +3394,22 @@ function AppContent() {
                             {/* Score and Main Actions */}
                             <div className="flex items-center justify-between gap-4 sm:gap-6 flex-row-reverse">
                               <div className="grid grid-cols-3 gap-1.5 sm:gap-2 flex-[1.5]">
-                                <ScoreButton label="EXT" pts={3} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Xtreme', 3)} />
-                                <ScoreButton label="OVR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Over', 2)} />
-                                <ScoreButton label="BUR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Burst', 2)} />
-                                <ScoreButton label="SPN" pts={1} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Spin', 1)} />
+                                <ScoreButton label="EXT" pts={3} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Xtreme', 3, currentSet, pointCap)} />
+                                <ScoreButton label="OVR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Over', 2, currentSet, pointCap)} />
+                                <ScoreButton label="BUR" pts={2} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Burst', 2, currentSet, pointCap)} />
+                                <ScoreButton label="SPN" pts={1} variant="red" onClick={() => recordPoint(isSwapped ? 1 : 2, 'Spin', 1, currentSet, pointCap)} />
                                 <ScoreButton 
                                   label="WRN" 
                                   pts={0} 
                                   variant="red" 
-                                  onClick={() => recordPoint(isSwapped ? 1 : 2, 'Warning', 0)} 
+                                  onClick={() => recordPoint(isSwapped ? 1 : 2, 'Warning', 0, currentSet, pointCap)} 
                                   className="bg-amber-500/10 border-amber-500/30 text-amber-500 hover:bg-amber-500/20"
                                 />
                                 <ScoreButton 
                                   label="PEN" 
                                   pts={1} 
                                   variant="red" 
-                                  onClick={() => recordPoint(isSwapped ? 1 : 2, 'Penalty', 1)} 
+                                  onClick={() => recordPoint(isSwapped ? 1 : 2, 'Penalty', 1, currentSet, pointCap)} 
                                   className="bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20"
                                 />
                               </div>
@@ -3697,12 +3587,92 @@ function AppContent() {
                             onClick={handleSync}
                             disabled={isSyncing}
                             className="bg-primary hover:bg-primary/80 disabled:opacity-50 text-white px-5 rounded-xl font-bold text-sm transition-all flex items-center justify-center min-w-[56px]"
+                            title="Sync Tournament"
                           >
                             {isSyncing ? <RefreshCw className="animate-spin" size={18} /> : <RefreshCw size={18} />}
                           </button>
+                          <button 
+                            onClick={handleScanChallonge}
+                            disabled={isScanningTournaments}
+                            className="bg-background border border-border hover:border-primary/50 text-muted-foreground hover:text-white px-5 rounded-xl font-bold text-sm transition-all flex items-center justify-center min-w-[56px]"
+                            title="Scan Open Tournaments"
+                          >
+                            {isScanningTournaments ? <Search className="animate-spin" size={18} /> : <Search size={18} />}
+                          </button>
                         </div>
+
+                        {scannedTournaments.length > 0 && (
+                          <div className="bg-card/50 border border-border rounded-2xl p-4 space-y-3 mt-4">
+                            <div className="flex items-center justify-between">
+                              <h4 className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">Open Tournaments</h4>
+                              <button onClick={() => setScannedTournaments([])} className="text-[10px] font-black text-destructive hover:text-destructive/80">Clear</button>
+                            </div>
+                            <div className="space-y-2 max-h-48 overflow-y-auto pr-2 custom-scrollbar">
+                              {scannedTournaments.map((t: any) => (
+                                <div key={t.id} className="flex items-center justify-between gap-3 p-3 rounded-xl bg-background border border-border hover:border-primary/50 transition-all group">
+                                  <div className="flex-1 min-w-0">
+                                    <div className="text-xs font-bold text-white truncate">{t.name}</div>
+                                    <div className="text-[10px] text-muted-foreground truncate">{t.url}</div>
+                                  </div>
+                                  <button 
+                                    onClick={() => {
+                                      setTournamentId(t.id.toString());
+                                      setScannedTournaments([]);
+                                      toast.success(`Selected: ${t.name}`);
+                                    }}
+                                    className="bg-primary hover:bg-primary/90 text-primary-foreground px-3 py-1.5 rounded-lg text-[10px] font-black transition-all opacity-0 group-hover:opacity-100"
+                                  >
+                                    Link
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
+
+                    {scannedTournaments.length > 0 && (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Open on Challonge</label>
+                          <button 
+                            onClick={() => setScannedTournaments([])}
+                            className="text-[10px] font-bold text-red-500 hover:text-red-400 uppercase tracking-widest"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        <div className="max-h-40 overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thumb-border scrollbar-track-transparent">
+                          {scannedTournaments.map(t => (
+                            <button
+                              key={t.id}
+                              onClick={() => {
+                                setTournamentId(t.url);
+                                // Extract community if present
+                                if (t.url.includes('-')) {
+                                  const parts = t.url.split('-');
+                                  setCommunityId(parts[0]);
+                                  setTournamentId(parts.slice(1).join('-'));
+                                } else {
+                                  setCommunityId('');
+                                  setTournamentId(t.url);
+                                }
+                              }}
+                              className="w-full text-left bg-background/40 hover:bg-background/80 border border-border/50 hover:border-primary/30 p-2.5 rounded-xl transition-all group"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-bold text-white group-hover:text-primary transition-colors truncate pr-2">{t.name}</span>
+                                <span className="text-[8px] font-black text-muted-foreground uppercase tracking-widest shrink-0">{t.tournament_type}</span>
+                              </div>
+                              <div className="flex items-center gap-2 mt-1">
+                                <span className="text-[9px] text-muted-foreground truncate">{t.full_challonge_url}</span>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {isSyncing && (
                       <div className="bg-primary/5 border border-primary/20 rounded-2xl p-4 space-y-3">
@@ -3821,7 +3791,7 @@ function AppContent() {
                     {assignableUsers.filter(u => u.role === 'referee' || u.role === 'temp_ref' || u.permissions?.can_ref_matches).map(u => (
                       <div key={u.uid} className="bg-background border border-border px-3 py-1.5 rounded-lg text-xs font-bold text-muted-foreground flex items-center gap-2">
                         {u.username}
-                        {getRefereeLabel(u.uid)}
+                        {getRefereeBadge(u.uid)}
                         {(userProfile?.role === 'admin' || userProfile?.permissions?.can_manage_users) && (
                           <div className="flex items-center gap-1 ml-1">
                             <button 
@@ -4065,20 +4035,6 @@ function AppContent() {
                         {allTempRefRequests.filter(r => r.status === 'pending').length}
                       </span>
                     )}
-                  </button>
-                )}
-                {userProfile?.role === 'admin' && (
-                  <button 
-                    onClick={() => setOpsTab('LEGACY_SCAN')}
-                    className={cn(
-                      "flex-1 min-w-[120px] py-2.5 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all flex items-center justify-center gap-2",
-                      opsTab === 'LEGACY_SCAN' 
-                        ? "bg-primary text-white shadow-lg shadow-primary/20" 
-                        : "text-muted-foreground hover:text-white hover:bg-white/5"
-                    )}
-                  >
-                    <History size={14} />
-                    Scan
                   </button>
                 )}
               </div>
@@ -4521,7 +4477,7 @@ function AppContent() {
                                       )}>
                                         <User size={14} className="text-yellow-400" />
                                         <span className="text-sm font-bold text-yellow-300">{displayUser.username}</span>
-                                        {getRefereeLabel(displayUser.uid)}
+                                        {getRefereeBadge(displayUser.uid)}
                                       </div>
                                     ) : (
                                       <span className="text-sm text-muted-foreground italic">None</span>
@@ -4892,280 +4848,6 @@ function AppContent() {
                           )}
                         </tbody>
                       </table>
-                    </div>
-                  </div>
-                </div>
-              ) : opsTab === 'LEGACY_SCAN' ? (
-                <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                  <div className="bg-card rounded-3xl border border-border shadow-xl overflow-hidden p-8">
-                    <div className="flex items-center gap-4 mb-8">
-                      <div className="p-3 bg-primary/20 rounded-2xl">
-                        <History className="text-primary" size={32} />
-                      </div>
-                      <div>
-                        <h3 className="text-2xl font-black text-white uppercase tracking-tight">Legacy Event Scan</h3>
-                        <p className="text-sm text-muted-foreground">Consolidate past event data with AI matching and sync to Clash stats.</p>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-                      {/* Upload Section */}
-                      <div className="lg:col-span-4 space-y-6">
-                        <div className="p-8 bg-background/50 border-2 border-dashed border-border rounded-3xl flex flex-col items-center justify-center gap-4 hover:border-primary/50 transition-all group relative overflow-hidden">
-                          <input 
-                            type="file" 
-                            accept=".xlsx, .xls, .csv" 
-                            multiple
-                            onChange={handleExcelUpload}
-                            className="absolute inset-0 opacity-0 cursor-pointer z-10" 
-                            id="bulk-excel-upload"
-                          />
-                          <div className="p-4 bg-primary/10 rounded-full group-hover:bg-primary/20 transition-all">
-                            {isParsingExcel ? <RefreshCw className="text-primary animate-spin" size={24} /> : <Upload className="text-primary" size={24} />}
-                          </div>
-                          <div className="text-center">
-                            <span className="block text-sm font-bold text-white uppercase tracking-widest mb-1">
-                              {isParsingExcel ? 'Parsing Files...' : bulkUploadFile ? `${bulkUploadFile.name}${bulkUploadData.length > 0 ? ' (and more)' : ''}` : 'Upload Legacy Scan'}
-                            </span>
-                            <span className="text-[10px] text-muted-foreground uppercase tracking-widest">XLSX, XLS, or CSV (Multiple allowed)</span>
-                          </div>
-                        </div>
-
-                        {bulkUploadData.length > 0 && (
-                          <div className="space-y-4 p-6 bg-muted/20 rounded-3xl border border-border">
-                            <div className="flex items-center justify-between mb-2">
-                              <div className="flex items-center gap-2">
-                                <BarChart3 size={14} className="text-primary" />
-                                <span className="text-[10px] font-black text-white uppercase tracking-widest">
-                                  {bulkUploadData.length} Records Found
-                                </span>
-                              </div>
-                            </div>
-                            
-                            <button 
-                              onClick={handleAiMatch}
-                              disabled={isAiMatching || wpPlayers.length === 0}
-                              className="w-full flex items-center justify-center gap-2 py-3 bg-primary/10 hover:bg-primary/20 text-primary rounded-xl text-[10px] font-black uppercase tracking-widest transition-all disabled:opacity-50"
-                            >
-                              {isAiMatching ? <RefreshCw className="animate-spin" size={14} /> : <Zap size={14} />}
-                              {Object.keys(aiMatches).length > 0 ? 'Re-run AI Matching' : 'Consolidate with AI'}
-                            </button>
-
-                            <div className="pt-4 border-t border-border/50 space-y-6">
-                              <div className="space-y-2">
-                                <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Target Event (Optional)</label>
-                                <select 
-                                  value={selectedEventId}
-                                  onChange={(e) => setSelectedEventId(e.target.value)}
-                                  className="w-full bg-background border border-border rounded-xl px-3 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
-                                >
-                                  <option value="">Create New Event</option>
-                                  {wpEvents.map(e => <option key={e.id} value={e.id}>{e.name} ({new Date(e.date).toLocaleDateString()})</option>)}
-                                </select>
-                                <p className="text-[8px] text-muted-foreground uppercase tracking-widest ml-1">
-                                  Select an existing event to update its stats, or leave empty to create a new one.
-                                </p>
-                              </div>
-
-                              <div className="grid grid-cols-2 gap-4">
-                                <div className="space-y-2">
-                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">League</label>
-                                  <select 
-                                    value={selectedLeagueId}
-                                    onChange={(e) => setSelectedLeagueId(e.target.value)}
-                                    className="w-full bg-background border border-border rounded-xl px-3 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
-                                  >
-                                    <option value="">Select League</option>
-                                    {wpLeagues.map(l => <option key={l.id} value={l.id}>{l.name}</option>)}
-                                  </select>
-                                </div>
-                                <div className="space-y-2">
-                                  <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Season</label>
-                                  <select 
-                                    value={selectedSeasonId}
-                                    onChange={(e) => setSelectedSeasonId(e.target.value)}
-                                    className="w-full bg-background border border-border rounded-xl px-3 py-2.5 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
-                                  >
-                                    <option value="">Select Season</option>
-                                    {wpSeasons.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
-                                  </select>
-                                </div>
-                              </div>
-
-                              <button 
-                                onClick={handleBulkSyncToClash}
-                                disabled={isSyncingBulk || bulkUploadData.length === 0 || Object.keys(confirmedMatches).length === 0}
-                                className="w-full bg-primary hover:bg-primary/80 disabled:opacity-50 text-white py-4 rounded-2xl font-black text-sm uppercase tracking-widest shadow-lg shadow-primary/40 transition-all flex items-center justify-center gap-3"
-                              >
-                                {isSyncingBulk ? <RefreshCw className="animate-spin" size={20} /> : <Send size={20} />}
-                                Sync to Clash Site
-                              </button>
-                              {Object.keys(confirmedMatches).length === 0 && Object.keys(aiMatches).length > 0 && (
-                                <p className="text-[10px] text-amber-400 text-center mt-3 uppercase font-bold tracking-widest animate-pulse">
-                                  Confirm matches before syncing
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* AI Consolidation Results */}
-                      <div className="lg:col-span-8 flex flex-col gap-6">
-                        <div className="bg-background/30 rounded-3xl border border-border overflow-hidden flex flex-col h-[500px]">
-                          <div className="p-6 border-b border-border flex items-center justify-between bg-muted/10">
-                            <div className="flex items-center gap-3">
-                              <Zap size={16} className="text-primary" />
-                              <h4 className="text-[10px] font-black text-white uppercase tracking-widest">AI Consolidation Results</h4>
-                            </div>
-                            {Object.keys(aiMatches).length > 0 && (
-                              <div className="flex items-center gap-4">
-                                <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-widest">
-                                  {Object.keys(confirmedMatches).length} / {Object.keys(aiMatches).length} Confirmed
-                                </span>
-                                <button 
-                                  onClick={() => {
-                                    const all: Record<string, string> = {};
-                                    Object.entries(aiMatches).forEach(([k, v]) => all[k] = v.match);
-                                    setConfirmedMatches(all);
-                                  }}
-                                  className="text-[9px] font-black text-primary uppercase tracking-widest hover:underline"
-                                >
-                                  Confirm All
-                                </button>
-                              </div>
-                            )}
-                          </div>
-
-                          <div className="flex-1 overflow-y-auto p-6 space-y-3 custom-scrollbar">
-                            {Object.keys(aiMatches).length > 0 ? (
-                              Object.entries(aiMatches).map(([original, match]) => {
-                                const isConfirmed = confirmedMatches[original] === match.match;
-                                return (
-                                  <div key={original} className={cn(
-                                    "p-4 rounded-2xl border transition-all flex items-center justify-between gap-6",
-                                    isConfirmed ? "bg-primary/5 border-primary/30" : "bg-card/50 border-border"
-                                  )}>
-                                    <div className="flex-1 min-w-0">
-                                      <div className="flex items-center gap-2 mb-1">
-                                        <span className="text-[8px] font-black text-muted-foreground uppercase tracking-widest">Scanned Name</span>
-                                        <span className="h-px flex-1 bg-border/30"></span>
-                                      </div>
-                                      <div className="flex items-center gap-2 mb-3">
-                                        <p className="text-xs font-bold text-white truncate">{original}</p>
-                                        {Array.isArray(wpPlayers) && !wpPlayers.some(p => p.name.toLowerCase() === original.toLowerCase()) && (
-                                          <button 
-                                            onClick={() => createWpPlayer(original)}
-                                            className="p-1 bg-primary/10 text-primary hover:bg-primary/20 rounded border border-primary/20 transition-all"
-                                            title="Create Player in WordPress"
-                                          >
-                                            <UserPlus size={10} />
-                                          </button>
-                                        )}
-                                      </div>
-                                      
-                                      <div className="flex items-center gap-3">
-                                        <div className="flex-1">
-                                          <div className="flex items-center gap-2 mb-1">
-                                            <span className="text-[8px] font-black text-primary uppercase tracking-widest">Suggested Match</span>
-                                          </div>
-                                          <div className="flex items-center gap-2">
-                                            <select 
-                                              value={confirmedMatches[original] || match.match}
-                                              onChange={(e) => setConfirmedMatches(prev => ({ ...prev, [original]: e.target.value }))}
-                                              className="flex-1 bg-background border border-border rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-primary"
-                                            >
-                                              {wpPlayers.map(p => <option key={p.id} value={p.name}>{p.name}</option>)}
-                                            </select>
-                                          </div>
-                                        </div>
-                                        <div className="text-right">
-                                          <div className="text-[8px] font-black text-muted-foreground uppercase tracking-widest mb-1">Confidence</div>
-                                          <div className={cn(
-                                            "text-[10px] font-black uppercase tracking-widest",
-                                            match.confidence > 0.8 ? "text-green-400" : "text-amber-400"
-                                          )}>
-                                            {Math.round(match.confidence * 100)}%
-                                          </div>
-                                        </div>
-                                      </div>
-                                    </div>
-
-                                    <div className="flex flex-col gap-2">
-                                      {isConfirmed ? (
-                                        <div className="flex items-center gap-2 text-green-400">
-                                          <CheckCircle2 size={20} />
-                                          <span className="text-[8px] font-black uppercase tracking-widest">Confirmed</span>
-                                        </div>
-                                      ) : (
-                                        <button 
-                                          onClick={() => setConfirmedMatches(prev => ({ ...prev, [original]: match.match }))}
-                                          className="px-4 py-2 bg-primary text-white rounded-xl text-[10px] font-black uppercase tracking-widest hover:bg-primary/80 transition-all"
-                                        >
-                                          Confirm
-                                        </button>
-                                      )}
-                                      {!isConfirmed && (
-                                        <button 
-                                          onClick={() => {
-                                            const newMatch = prompt("Enter correct player name:", match.match);
-                                            if (newMatch) {
-                                              setConfirmedMatches(prev => ({ ...prev, [original]: newMatch }));
-                                            }
-                                          }}
-                                          className="text-[8px] font-black text-muted-foreground uppercase tracking-widest hover:text-white transition-colors"
-                                        >
-                                          Manual Edit
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-                                );
-                              })
-                            ) : (
-                              <div className="h-full flex flex-col items-center justify-center text-center p-12 opacity-40">
-                                <div className="p-6 bg-muted/20 rounded-full mb-4">
-                                  <Zap size={48} className="text-muted-foreground" />
-                                </div>
-                                <h5 className="text-sm font-black text-white uppercase tracking-widest mb-2">No Scan Results</h5>
-                                <p className="text-xs text-muted-foreground max-w-[200px]">
-                                  Upload a legacy sheet and run AI matching to consolidate player data.
-                                </p>
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Data Preview */}
-                        {bulkUploadData.length > 0 && (
-                          <div className="bg-background/30 rounded-3xl border border-border overflow-hidden">
-                            <div className="p-4 border-b border-border bg-muted/10 flex items-center gap-2">
-                              <Layout size={14} className="text-muted-foreground" />
-                              <h4 className="text-[10px] font-black text-white uppercase tracking-widest">Scanned Data Preview</h4>
-                            </div>
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-left border-collapse">
-                                <thead>
-                                  <tr className="bg-muted/30 border-b border-border">
-                                    {Object.keys(bulkUploadData[0]).map(key => (
-                                      <th key={key} className="px-4 py-3 text-[8px] font-black text-muted-foreground uppercase tracking-widest">{key}</th>
-                                    ))}
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-border">
-                                  {bulkUploadData.slice(0, 5).map((row, i) => (
-                                    <tr key={i} className="hover:bg-card/30 transition-colors">
-                                      {Object.values(row).map((val: any, j) => (
-                                        <td key={j} className="px-4 py-2 text-[10px] text-white/70">{String(val)}</td>
-                                      ))}
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        )}
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -5647,7 +5329,7 @@ function AppContent() {
                               </div>
                               <div className="flex items-center gap-1.5">
                                 <span className="text-[10px] font-bold text-muted-foreground">{referee?.username || 'Unknown Ref'}</span>
-                                {getRefereeLabel(assignment?.assignedToUid || '')}
+                                {getRefereeBadge(assignment?.assignedToUid || '')}
                               </div>
                             </div>
                             <div className="flex items-center gap-3">
@@ -6192,7 +5874,10 @@ function AppContent() {
                   
                   <div className="flex gap-3 w-full">
                     <button 
-                      onClick={() => setConfirmModal(prev => ({ ...prev, isOpen: false }))}
+                      onClick={() => {
+                        if (confirmModal.onCancel) confirmModal.onCancel();
+                        setConfirmModal(prev => ({ ...prev, isOpen: false }));
+                      }}
                       className="flex-1 bg-background hover:bg-card border border-border text-white px-6 py-3 rounded-xl font-bold transition-all"
                     >
                       {confirmModal.cancelText || 'Cancel'}
