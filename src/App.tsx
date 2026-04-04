@@ -45,7 +45,8 @@ import {
   Play,
   ExternalLink,
   Info,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Mail
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { clsx, type ClassValue } from 'clsx';
@@ -168,6 +169,8 @@ function AppContent() {
   const [isFetchingWp, setIsFetchingWp] = useState(false);
   const [selectedWpPlayers, setSelectedWpPlayers] = useState<number[]>([]);
   const [isSyncingToWp, setIsSyncingToWp] = useState(false);
+  const [newEmail, setNewEmail] = useState('');
+  const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
   const [showStatsLegend, setShowStatsLegend] = useState(false);
   const [wpLeagues, setWpLeagues] = useState<any[]>([]);
   const [wpSeasons, setWpSeasons] = useState<any[]>([]);
@@ -283,7 +286,9 @@ function AppContent() {
   const [newUserForm, setNewUserForm] = useState({ 
     username: '', 
     password: '', 
+    email: '',
     role: 'referee',
+    license: '',
     permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true }
   });
   const [newRoleForm, setNewRoleForm] = useState<Omit<CustomRole, 'id'>>({ 
@@ -355,6 +360,43 @@ function AppContent() {
         variant
       });
     });
+  };
+
+  const isOfficialRef = useMemo(() => {
+    if (!userProfile) return false;
+    // Not a temporary user
+    if (userProfile.role === 'temp_ref') return false;
+    // Is an official ref (admin, referee, or has can_ref_matches permission)
+    return userProfile.role === 'admin' || userProfile.role === 'referee' || userProfile.permissions?.can_ref_matches;
+  }, [userProfile]);
+
+  const isPlaceholderEmail = (email: string) => {
+    if (!email) return true;
+    const e = email.toLowerCase();
+    return e.endsWith('@clash.local') || e.endsWith('@discord.local');
+  };
+
+  const showEmailPrompt = isOfficialRef && isPlaceholderEmail(userProfile?.email || '');
+
+  const handleUpdateEmail = async () => {
+    if (!newEmail.trim() || !userProfile) return;
+    if (!newEmail.includes('@')) {
+      toast.error('Please enter a valid email address');
+      return;
+    }
+    setIsUpdatingEmail(true);
+    try {
+      await updateDoc(doc(db, 'users', userProfile.uid), {
+        email: newEmail.trim()
+      });
+      toast.success('Email updated successfully');
+      setNewEmail('');
+    } catch (error: any) {
+      console.error('Update Email Error:', error);
+      toast.error('Failed to update email');
+    } finally {
+      setIsUpdatingEmail(false);
+    }
   };
 
   const getRefereeLabel = (uid: string) => {
@@ -1628,12 +1670,28 @@ function AppContent() {
     const matchIds = Object.keys(pendingAssignments);
     if (matchIds.length === 0) return;
     
+    // Check for placeholder emails
+    const usersWithPlaceholder = matchIds
+      .map(id => allUsers.find(u => u.uid === pendingAssignments[id]))
+      .filter(u => u && isPlaceholderEmail(u.email) && u.role !== 'temp_ref');
+
+    if (usersWithPlaceholder.length > 0) {
+      const names = Array.from(new Set(usersWithPlaceholder.map(u => u?.username))).join(', ');
+      const confirmed = await confirmAction(
+        'Missing Emails Detected',
+        `The following referees are missing associated emails: ${names}. Do you want to proceed with assignments anyway?`,
+        'primary'
+      );
+      if (!confirmed) return;
+    }
+
     setIsSyncing(true);
     try {
       for (const matchId of matchIds) {
         await assignMatch(Number(matchId), pendingAssignments[matchId], 'assigned');
       }
       setPendingAssignments({});
+      toast.success(`Successfully sent ${matchIds.length} assignments`);
     } finally {
       setIsSyncing(false);
     }
@@ -1751,7 +1809,7 @@ function AppContent() {
 
     // Sanitize username for email (remove spaces, special chars)
     const sanitizedUsername = newUserForm.username.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
-    const email = `${sanitizedUsername}@clash.local`;
+    const email = newUserForm.email || `${sanitizedUsername}@clash.local`;
 
     try {
       // Create a temporary Firebase app to create the user without logging out the admin
@@ -1764,6 +1822,7 @@ function AppContent() {
         username: newUserForm.username.trim(),
         role: newUserForm.role,
         email: email,
+        license: newUserForm.license,
         permissions: newUserForm.permissions
       };
       
@@ -1782,7 +1841,9 @@ function AppContent() {
       setNewUserForm({ 
         username: '', 
         password: '', 
+        email: '',
         role: 'referee',
+        license: '',
         permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true }
       });
       toast.success('User created successfully');
@@ -1821,10 +1882,13 @@ function AppContent() {
       await updateDoc(doc(db, 'users', editingUser.uid), {
         username: editingUser.username,
         role: editingUser.role,
+        email: editingUser.email || '',
+        license: editingUser.license || '',
         permissions: editingUser.permissions
       });
       setIsUserModalOpen(false);
       setEditingUser(null);
+      toast.success('User updated successfully');
     } catch (error: any) {
       handleFirestoreError(error, OperationType.UPDATE, `users/${editingUser.uid}`);
     } finally {
@@ -2249,9 +2313,21 @@ function AppContent() {
 
   const getRefereeBadge = (uid: string) => {
     const label = getRefereeLabel(uid);
-    if (label === ' (Temp)') return <span className="text-[8px] px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded font-black uppercase tracking-widest ml-1.5">Temp</span>;
-    if (label === ' (Remote)') return <span className="text-[8px] px-1.5 py-0.5 bg-blue-500/10 text-blue-500 rounded font-black uppercase tracking-widest ml-1.5">Remote</span>;
-    return null;
+    const ref = allUsers.find(u => u.uid === uid);
+    const license = ref?.license;
+
+    return (
+      <div className="inline-flex items-center gap-1 ml-1.5">
+        {label === ' (Temp)' && <span className="text-[8px] px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded font-black uppercase tracking-widest">Temp</span>}
+        {label === ' (Remote)' && <span className="text-[8px] px-1.5 py-0.5 bg-blue-500/10 text-blue-500 rounded font-black uppercase tracking-widest">Remote</span>}
+        {license && (
+          <span className="text-[8px] px-1.5 py-0.5 bg-yellow-500/10 text-yellow-500 rounded font-black uppercase tracking-widest flex items-center gap-1 border border-yellow-500/20">
+            <ShieldCheck size={8} className="text-yellow-500" />
+            {license}
+          </span>
+        )}
+      </div>
+    );
   };
 
   const myAssignedMatches = useMemo(() => {
@@ -2388,13 +2464,44 @@ function AppContent() {
     setShowDiscordConfirm(false);
     setIsPostingToDiscord(true);
     try {
-      const submittedMatches = tournament.matches.filter(m => {
+      const submittedMatches = tournament!.matches.filter(m => {
         const a = assignments.find(as => as.matchId === m.id.toString());
         return a?.status === 'submitted';
       });
 
-      const standings = getStandings(matchLogs, tournament.participants, tournament.id.toString(), tournament.matches);
-      const tournamentLogs = matchLogs.filter(l => l.tournamentId.toString() === tournament.id.toString());
+      const standings = getStandings(matchLogs, tournament!.participants, tournament!.id.toString(), tournament!.matches);
+      
+      let eventUrl = tournament!.url;
+
+      // If not linked to a major provider (Challonge/Start.gg), sync to SportsPress first
+      const isLinkedToProvider = tournament!.url.includes('challonge.com') || tournament!.url.includes('start.gg');
+      if (!isLinkedToProvider) {
+        try {
+          const syncResponse = await loggedFetch('/api/wordpress/sync-event', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              eventName: tournament!.name,
+              standings,
+              tournamentId: tournament!.id,
+              leagueId: selectedLeagueId,
+              seasonId: selectedSeasonId
+            })
+          }, 'wordpress');
+          
+          if (syncResponse.ok) {
+            const syncData = await syncResponse.json();
+            if (syncData.link) {
+              eventUrl = syncData.link;
+            }
+            toast.info("Unlinked tournament: Standings synced to SportsPress.");
+          }
+        } catch (err) {
+          console.error("SportsPress Sync Error:", err);
+        }
+      }
+
+      const tournamentLogs = matchLogs.filter(l => l.tournamentId.toString() === tournament!.id.toString());
       const totals = {
         matches: submittedMatches.length,
         xtr: tournamentLogs.filter(l => l.pointType === 'Xtreme').length,
@@ -2430,8 +2537,8 @@ function AppContent() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          eventName: tournament.name,
-          eventUrl: tournament.url,
+          eventName: tournament!.name,
+          eventUrl: eventUrl,
           clashUrl: window.location.origin,
           standings: discordExportOptions.mode === 'current' ? standings : [],
           totals: (discordExportOptions.mode === 'current' && discordExportOptions.includeTotals) ? totals : null,
@@ -2901,6 +3008,40 @@ function AppContent() {
         "pt-[70px] sm:pt-[84px] md:pt-[100px] pb-6 sm:pb-12 px-2 sm:px-4 max-w-7xl mx-auto",
         refTab === 'SCORER' && "pt-[50px] sm:pt-[55px] pb-2 sm:pb-2"
       )}>
+        {showEmailPrompt && (
+          <motion.div 
+            initial={{ opacity: 0, y: -20 }}
+            animate={{ opacity: 1, y: 0 }}
+            className="mb-6 bg-amber-500/10 border border-amber-500/20 rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row items-center gap-4 sm:gap-6 shadow-lg shadow-amber-500/5"
+          >
+            <div className="w-12 h-12 bg-amber-500/20 rounded-xl flex items-center justify-center shrink-0">
+              <Mail className="text-amber-500" size={24} />
+            </div>
+            <div className="flex-1 text-center sm:text-left">
+              <h4 className="text-white font-black uppercase tracking-tight mb-1">Associate Your Email</h4>
+              <p className="text-xs text-muted-foreground font-medium leading-relaxed">
+                As an official referee, please provide a valid email address for account recovery and official communications.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
+              <input 
+                type="email"
+                placeholder="Enter your email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                className="w-full sm:w-64 bg-background border border-border rounded-xl px-4 py-2 text-sm font-bold text-white focus:outline-none focus:border-amber-500/50 transition-all"
+              />
+              <button 
+                onClick={handleUpdateEmail}
+                disabled={isUpdatingEmail || !newEmail.trim()}
+                className="w-full sm:w-auto bg-amber-500 hover:bg-amber-400 text-black px-6 py-2 rounded-xl font-black text-xs uppercase tracking-widest transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+              >
+                {isUpdatingEmail ? <RefreshCw size={14} className="animate-spin" /> : <Check size={14} />}
+                Update
+              </button>
+            </div>
+          </motion.div>
+        )}
         <AnimatePresence mode="wait">
           {viewMode === 'REF' ? (
             <motion.div 
@@ -4452,6 +4593,11 @@ function AppContent() {
                                         <User size={14} className="text-yellow-400" />
                                         <span className="text-sm font-bold text-yellow-300">{displayUser.username}</span>
                                         {getRefereeBadge(displayUser.uid)}
+                                        {isPlaceholderEmail(displayUser.email) && displayUser.role !== 'temp_ref' && (
+                                          <span title="Missing Associated Email">
+                                            <AlertCircle size={12} className="text-red-500 ml-1" />
+                                          </span>
+                                        )}
                                       </div>
                                     ) : (
                                       <span className="text-sm text-muted-foreground italic">None</span>
@@ -4975,7 +5121,9 @@ function AppContent() {
                           setNewUserForm({ 
                             username: '', 
                             password: '', 
+                            email: '',
                             role: 'referee',
+                            license: '',
                             permissions: { can_manage_users: false, can_assign_matches: false, can_view_logs: false, can_ref_matches: true }
                           });
                           setIsUserModalOpen(true);
@@ -4996,7 +5144,21 @@ function AppContent() {
                             </div>
                             <div>
                               <p className="text-base font-black text-white uppercase tracking-tight">{u.username}</p>
-                              <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold">{u.role}</p>
+                              <div className="flex items-center gap-2">
+                                <p className="text-[10px] text-muted-foreground uppercase tracking-widest font-bold">{u.role}</p>
+                                {u.license && (
+                                  <span className="px-1.5 py-0.5 bg-yellow-500/10 text-yellow-500 text-[8px] font-black rounded uppercase tracking-widest flex items-center gap-1 border border-yellow-500/20">
+                                    <ShieldCheck size={8} className="text-yellow-500" />
+                                    {u.license}
+                                  </span>
+                                )}
+                                {isPlaceholderEmail(u.email) && u.role !== 'temp_ref' && (
+                                  <span className="px-1.5 py-0.5 bg-red-500/10 text-red-500 text-[8px] font-black rounded uppercase tracking-widest flex items-center gap-1 border border-red-500/20" title="Placeholder Email">
+                                    <AlertCircle size={8} className="text-red-500" />
+                                    No Email
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                           <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -5375,6 +5537,22 @@ function AppContent() {
                       required
                     />
                   </div>
+                  <div>
+                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Email Address</label>
+                    <input 
+                      type="email" 
+                      value={editingUser ? (editingUser.email || '') : newUserForm.email}
+                      onChange={(e) => editingUser 
+                        ? setEditingUser({...editingUser, email: e.target.value})
+                        : setNewUserForm({...newUserForm, email: e.target.value})
+                      }
+                      className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                      placeholder="Email Address"
+                    />
+                    {editingUser && isPlaceholderEmail(editingUser.email) && (
+                      <p className="text-[10px] text-amber-500 mt-1 font-bold italic">Currently using a placeholder email.</p>
+                    )}
+                  </div>
                   {!editingUser && (
                     <div>
                       <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Password</label>
@@ -5409,6 +5587,19 @@ function AppContent() {
                         <option key={role.id} value={role.name}>{role.name}</option>
                       ))}
                     </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2 block">Referee License (Academy)</label>
+                    <input 
+                      type="text" 
+                      value={editingUser ? (editingUser.license || '') : (newUserForm.license || '')}
+                      onChange={(e) => editingUser 
+                        ? setEditingUser({...editingUser, license: e.target.value})
+                        : setNewUserForm({...newUserForm, license: e.target.value})
+                      }
+                      className="w-full bg-background border border-border rounded-xl px-4 py-3 text-white focus:outline-none focus:ring-2 focus:ring-primary/50"
+                      placeholder="e.g. Level 1, Pro"
+                    />
                   </div>
 
                   {/* Permissions Section */}
@@ -5622,6 +5813,47 @@ function AppContent() {
                   <p className="text-muted-foreground mb-8 text-sm">
                     Are you sure you want to post the <span className="text-white font-bold">{discordExportOptions.mode === 'current' ? 'Current Tournament' : 'Overall Standings'}</span> to Discord?
                   </p>
+
+                  {/* SportsPress Sync Options for Unlinked Tournaments */}
+                  {tournament && !tournament.url.includes('challonge.com') && !tournament.url.includes('start.gg') && (
+                    <div className="w-full space-y-4 mb-8 p-4 bg-white/5 rounded-2xl border border-border">
+                      <div className="flex items-center gap-2 mb-2">
+                        <Layout size={16} className="text-blue-400" />
+                        <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest">SportsPress Sync Settings</span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="space-y-1 text-left">
+                          <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">League</label>
+                          <select
+                            value={selectedLeagueId}
+                            onChange={(e) => setSelectedLeagueId(e.target.value)}
+                            className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                          >
+                            <option value="">Select League</option>
+                            {(Array.isArray(wpLeagues) ? wpLeagues : []).map(l => (
+                              <option key={l.id} value={l.id}>{l.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div className="space-y-1 text-left">
+                          <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Season</label>
+                          <select
+                            value={selectedSeasonId}
+                            onChange={(e) => setSelectedSeasonId(e.target.value)}
+                            className="w-full bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                          >
+                            <option value="">Select Season</option>
+                            {(Array.isArray(wpSeasons) ? wpSeasons : []).map(s => (
+                              <option key={s.id} value={s.id}>{s.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-muted-foreground italic">
+                        Since this tournament is not linked to a provider, standings will be synced to SportsPress before posting to Discord.
+                      </p>
+                    </div>
+                  )}
                   
                   <div className="flex gap-3 w-full">
                     <button 
@@ -5730,12 +5962,41 @@ function AppContent() {
                         <h4 className="text-white font-bold">{userProfile?.username || 'User'}</h4>
                         <p className="text-xs text-muted-foreground">{userProfile?.email || 'No email'}</p>
                       </div>
-                      <div className="ml-auto">
+                      <div className="ml-auto flex flex-col items-end gap-1">
                         <span className="px-2 py-1 bg-primary/10 text-primary text-[10px] font-black rounded uppercase tracking-widest">
                           {userProfile?.role || 'User'}
                         </span>
+                        {userProfile?.license && (
+                          <span className="px-2 py-1 bg-yellow-500/10 text-yellow-500 text-[10px] font-black rounded uppercase tracking-widest flex items-center gap-1 border border-yellow-500/20">
+                            <ShieldCheck size={10} className="text-yellow-500" />
+                            {userProfile.license}
+                          </span>
+                        )}
                       </div>
                     </div>
+
+                    {/* Email Update Section */}
+                    <div className="mt-4 pt-4 border-t border-white/5 mb-4">
+                      <h4 className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-2">Update Email</h4>
+                      <div className="flex gap-2">
+                        <input 
+                          type="email"
+                          placeholder="New email address"
+                          value={newEmail}
+                          onChange={(e) => setNewEmail(e.target.value)}
+                          className="flex-1 bg-background border border-border rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-none focus:border-primary/50 transition-all"
+                        />
+                        <button 
+                          onClick={handleUpdateEmail}
+                          disabled={isUpdatingEmail || !newEmail.trim()}
+                          className="bg-primary hover:bg-primary/80 text-white px-4 py-2 rounded-xl font-black text-[10px] uppercase tracking-widest transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                        >
+                          {isUpdatingEmail ? <RefreshCw size={12} className="animate-spin" /> : <Check size={12} />}
+                          Save
+                        </button>
+                      </div>
+                    </div>
+
                     <button 
                       onClick={() => {
                         setIsSettingsOpen(false);

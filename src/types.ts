@@ -79,6 +79,7 @@ export interface UserProfile {
   username: string;
   role: string; // 'admin', 'referee', or custom roles
   email: string;
+  license?: string;
   discordId?: string;
   avatar?: string;
   permissions?: {

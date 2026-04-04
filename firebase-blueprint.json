@@ -98,6 +98,10 @@
           "type": "string",
           "format": "email",
           "description": "The user's email (derived from username or null for temp refs)."
+        },
+        "license": {
+          "type": "string",
+          "description": "The referee's license level from the Referee Academy."
         }
       },
       "required": ["role", "username"]

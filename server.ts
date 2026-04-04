@@ -658,7 +658,8 @@ async function startServer() {
       res.json({ 
         success: true, 
         message: `Successfully synced ${standings.length} players to event "${eventName}"`,
-        eventId: event.id
+        eventId: event.id,
+        link: event.link
       });
     } catch (error: any) {
       console.error("WordPress Sync Error:", error);
