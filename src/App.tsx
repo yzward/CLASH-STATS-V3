@@ -1142,7 +1142,7 @@ function AppContent() {
   };
 
   useEffect(() => {
-    if (opsTab === 'STANDINGS') {
+    if (opsTab === 'STANDINGS' || opsTab === 'TOURNAMENTS') {
       fetchWpLeagues();
       fetchWpSeasons();
       fetchWpEvents();
@@ -1300,16 +1300,18 @@ function AppContent() {
           standings,
           tournamentId: tournament.id,
           leagueId: selectedLeagueId,
-          seasonId: selectedSeasonId
+          seasonId: selectedSeasonId,
+          matches: tournament.matches,
+          participants: tournament.participants
         })
       }, 'wordpress');
 
-      if (!response.ok) throw new Error('Failed to sync to Clash');
+      if (!response.ok) throw new Error('Failed to sync to WordPress');
       const result = await response.json();
-      toast.success('Sync to Clash successful', { description: result.message });
+      toast.success('Sync to WordPress successful', { description: result.message });
     } catch (error: any) {
-      console.error('Clash Sync Error:', error);
-      toast.error('Failed to sync to Clash');
+      console.error('WordPress Sync Error:', error);
+      toast.error('Failed to sync to WordPress');
     } finally {
       setIsSyncingToWp(false);
     }
@@ -4350,26 +4352,34 @@ function AppContent() {
                               <Layout size={18} className="text-blue-400" />
                               Clash Sync
                             </h4>
-                            <div className="flex gap-2">
-                              <button
-                                onClick={fetchWpPlayers}
-                                disabled={isFetchingWp}
-                                className="p-2.5 bg-background border border-border rounded-xl text-blue-400 hover:border-blue-400/30 transition-all disabled:opacity-50"
-                                title="Fetch Players"
-                              >
-                                <RefreshCw className={cn(isFetchingWp && "animate-spin")} size={18} />
-                              </button>
-                              {tournament.status === 'completed' && (
+                              <div className="flex gap-2">
+                                <button
+                                  onClick={fetchWpPlayers}
+                                  disabled={isFetchingWp}
+                                  className="p-2.5 bg-background border border-border rounded-xl text-blue-400 hover:border-blue-400/30 transition-all disabled:opacity-50"
+                                  title="Fetch Players"
+                                >
+                                  <RefreshCw className={cn(isFetchingWp && "animate-spin")} size={18} />
+                                </button>
                                 <button
                                   onClick={syncToClash}
                                   disabled={isSyncingToWp}
-                                  className="px-6 py-2.5 bg-green-500/10 text-green-500 border border-green-500/20 rounded-full font-black text-xs uppercase tracking-widest hover:bg-green-500/20 transition-all flex items-center gap-2"
+                                  className="px-6 py-2.5 bg-primary/10 text-primary border border-primary/20 rounded-full font-black text-xs uppercase tracking-widest hover:bg-primary/20 transition-all flex items-center gap-2"
                                 >
-                                  {isSyncingToWp ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
-                                  Sync Results to Site
+                                  {isSyncingToWp ? <RefreshCw size={14} className="animate-spin" /> : <Globe size={14} />}
+                                  Sync to WordPress
                                 </button>
-                              )}
-                            </div>
+                                {tournament.status === 'completed' && (
+                                  <button
+                                    onClick={syncToClash}
+                                    disabled={isSyncingToWp}
+                                    className="px-6 py-2.5 bg-green-500/10 text-green-500 border border-green-500/20 rounded-full font-black text-xs uppercase tracking-widest hover:bg-green-500/20 transition-all flex items-center gap-2"
+                                  >
+                                    {isSyncingToWp ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />}
+                                    Sync Results to Site
+                                  </button>
+                                )}
+                              </div>
                           </div>
 
                           <div className="bg-background border border-border rounded-2xl overflow-hidden shadow-inner">

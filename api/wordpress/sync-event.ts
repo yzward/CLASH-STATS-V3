@@ -14,7 +14,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const { eventName, standings, tournamentId, leagueId, seasonId } = req.body;
+  const { eventName, standings, tournamentId, leagueId, seasonId, matches, participants } = req.body;
   if (!WP_URL) return res.status(500).json({ error: "WORDPRESS_URL is not configured." });
   
   const authHeader = getWpAuthHeader();
@@ -76,9 +76,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     // 2. Create the Event
+    let content = "";
+    if (Array.isArray(matches) && Array.isArray(participants)) {
+      content = "<h3>Tournament Matches</h3><ul>";
+      matches.forEach((m: any) => {
+        const p1 = participants.find(p => p.id === m.player1_id);
+        const p2 = participants.find(p => p.id === m.player2_id);
+        const p1Name = p1 ? (p1.display_name || p1.name) : "TBD";
+        const p2Name = p2 ? (p2.display_name || p2.name) : "TBD";
+        const score = m.scores_csv ? ` (${m.scores_csv})` : "";
+        content += `<li>${p1Name} vs ${p2Name}${score}</li>`;
+      });
+      content += "</ul>";
+    }
+
     const eventData: any = {
       title: eventName,
       status: "publish",
+      content: content,
       results: results
     };
 
