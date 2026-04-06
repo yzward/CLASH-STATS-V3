@@ -87,7 +87,7 @@ import {
   Timestamp
 } from 'firebase/firestore';
 import * as challongeService from './services/challongeService';
-import * as startggService from './services/startggService';
+import * as clashService from './services/clashService';
 import { Tournament, Match, Participant, MatchLog, MatchAssignment, UserProfile, CustomRole, TournamentProvider } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Logo } from './components/Logo';
@@ -150,10 +150,11 @@ function AppContent() {
   const [showCreateTournament, setShowCreateTournament] = useState(false);
   const [showCreateUser, setShowCreateUser] = useState(false);
   const [tournamentId, setTournamentId] = useState('');
-  const [tournamentProvider, setTournamentProvider] = useState<TournamentProvider>('challonge');
+  const [tournamentProvider, setTournamentProvider] = useState<TournamentProvider>('clash');
 
   const getService = useMemo(() => {
-    return tournamentProvider === 'challonge' ? challongeService : startggService;
+    if (tournamentProvider === 'clash') return clashService;
+    return challongeService;
   }, [tournamentProvider]);
 
   const [communityId, setCommunityId] = useState('');
@@ -169,6 +170,7 @@ function AppContent() {
   const [isFetchingWp, setIsFetchingWp] = useState(false);
   const [selectedWpPlayers, setSelectedWpPlayers] = useState<number[]>([]);
   const [isSyncingToWp, setIsSyncingToWp] = useState(false);
+  const [isPushingToClash, setIsPushingToClash] = useState(false);
   const [newEmail, setNewEmail] = useState('');
   const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
   const [showStatsLegend, setShowStatsLegend] = useState(false);
@@ -1317,6 +1319,20 @@ function AppContent() {
     }
   };
 
+  const pushToClash = async () => {
+    if (!tournament) return;
+    setIsPushingToClash(true);
+    try {
+      await clashService.pushParticipants(tournament.id.toString(), tournament.participants);
+      toast.success('Participants pushed to Clash Engine');
+    } catch (error: any) {
+      console.error('Push to Clash Error:', error);
+      toast.error('Failed to push to Clash Engine');
+    } finally {
+      setIsPushingToClash(false);
+    }
+  };
+
   const unlinkedPlayers = useMemo(() => {
     if (!tournament || !Array.isArray(wpPlayers) || wpPlayers.length === 0) return [];
     return tournament.participants.filter(p => 
@@ -1390,6 +1406,45 @@ function AppContent() {
     }
     setIsCreatingTournament(true);
     try {
+      if (tournamentProvider === 'clash') {
+        // Clash Engine Creation
+        const data = await clashService.createTournament(newTournamentName, newTournamentType, {
+          dashboard_public: true
+        });
+        
+        toast.success('Tournament created on Clash Engine');
+        setNewTournamentName('');
+        setTournamentId(data.id.toString());
+        
+        // After creating, sync SportsPress players
+        let playersToSync = wpPlayers;
+        if (playersToSync.length === 0) {
+          try {
+            const response = await loggedFetch('/api/wordpress/players', undefined, 'wordpress');
+            if (response.ok) {
+              playersToSync = await response.json();
+              setWpPlayers(playersToSync);
+            }
+          } catch (e) {
+            console.error('Failed to fetch WP players for sync:', e);
+          }
+        }
+        
+        if (playersToSync.length > 0) {
+          try {
+            await clashService.pushParticipants(data.id.toString(), playersToSync);
+            toast.success(`Synced ${playersToSync.length} SportsPress players to tournament`);
+          } catch (e) {
+            console.error('Failed to push participants:', e);
+            toast.error('Failed to sync players to tournament');
+          }
+        }
+        
+        handleSync();
+        return;
+      }
+
+      // Challonge Creation (Backup)
       const tournamentData: any = {
         name: newTournamentName,
         tournament_type: newTournamentType,
@@ -2028,6 +2083,15 @@ function AppContent() {
         }
         
         await getService.updateMatchResult(tournament.id, currentMatch.id, reportScore1, reportScore2, winnerId, getLoggingUser());
+        
+        // Data Mirroring: Send a copy to Railway if using Challonge
+        if (tournamentProvider === 'challonge') {
+          try {
+            await clashService.updateMatchResult(tournament.id, currentMatch.id, reportScore1, reportScore2, winnerId);
+          } catch (mirrorError) {
+            console.warn('Mirroring to Railway failed:', mirrorError);
+          }
+        }
       }
       
       // Update assignment status
@@ -2321,7 +2385,7 @@ function AppContent() {
     return (
       <div className="inline-flex items-center gap-1 ml-1.5">
         {label === ' (Temp)' && <span className="text-[8px] px-1.5 py-0.5 bg-amber-500/10 text-amber-500 rounded font-black uppercase tracking-widest">Temp</span>}
-        {label === ' (Remote)' && <span className="text-[8px] px-1.5 py-0.5 bg-blue-500/10 text-blue-500 rounded font-black uppercase tracking-widest">Remote</span>}
+        {label === ' (Remote)' && <span className="text-[8px] px-1.5 py-0.5 bg-primary/10 text-primary rounded font-black uppercase tracking-widest">Remote</span>}
         {license && (
           <span className="text-[8px] px-1.5 py-0.5 bg-yellow-500/10 text-yellow-500 rounded font-black uppercase tracking-widest flex items-center gap-1 border border-yellow-500/20">
             <ShieldCheck size={8} className="text-yellow-500" />
@@ -3160,8 +3224,8 @@ function AppContent() {
                                   <span className={cn(
                                     "text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest flex items-center gap-1.5",
                                     isLogged ? "bg-amber-500/10 text-amber-500" : 
-                                    isSubmitted ? "bg-blue-500/10 text-blue-500" :
-                                    assignment?.status === 'assigned' ? "bg-blue-500/10 text-blue-400" :
+                                    isSubmitted ? "bg-primary/10 text-primary" :
+                                    assignment?.status === 'assigned' ? "bg-primary/10 text-primary" :
                                     "bg-yellow-400/10 text-yellow-400"
                                   )}>
                                     {isLogged ? (
@@ -3206,7 +3270,7 @@ function AppContent() {
                                 <div className="text-[10px] font-mono text-muted-foreground flex items-center gap-2">
                                   <span className={cn(
                                     "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
-                                    m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
+                                    m.round > 0 ? "bg-primary/10 text-primary" : "bg-orange-500/10 text-orange-400"
                                   )}>
                                     {getMatchStageName(m)}
                                   </span>
@@ -3295,7 +3359,7 @@ function AppContent() {
                                     <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-widest">#{m.id}</p>
                                     <span className={cn(
                                       "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
-                                      m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
+                                      m.round > 0 ? "bg-primary/10 text-primary" : "bg-orange-500/10 text-orange-400"
                                     )}>
                                       {getMatchStageName(m)}
                                     </span>
@@ -3388,21 +3452,21 @@ function AppContent() {
                             {/* Score and Main Actions */}
                             <div className="flex items-center justify-between gap-4 sm:gap-6">
                               <div className="grid grid-cols-3 gap-1.5 sm:gap-2 flex-[1.5]">
-                                <ScoreButton label="EXT" pts={3} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Xtreme', 3, currentSet, pointCap)} />
-                                <ScoreButton label="OVR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Over', 2, currentSet, pointCap)} />
-                                <ScoreButton label="BUR" pts={2} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Burst', 2, currentSet, pointCap)} />
-                                <ScoreButton label="SPN" pts={1} variant="blue" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Spin', 1, currentSet, pointCap)} />
+                                <ScoreButton label="EXT" pts={3} variant="purple" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Xtreme', 3, currentSet, pointCap)} />
+                                <ScoreButton label="OVR" pts={2} variant="purple" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Over', 2, currentSet, pointCap)} />
+                                <ScoreButton label="BUR" pts={2} variant="purple" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Burst', 2, currentSet, pointCap)} />
+                                <ScoreButton label="SPN" pts={1} variant="purple" onClick={() => recordPoint(isSwapped ? 2 : 1, 'Spin', 1, currentSet, pointCap)} />
                                 <ScoreButton 
                                   label="WRN" 
                                   pts={0} 
-                                  variant="blue" 
+                                  variant="purple" 
                                   onClick={() => recordPoint(isSwapped ? 2 : 1, 'Warning', 0, currentSet, pointCap)} 
                                   className="bg-amber-500/10 border-amber-500/30 text-amber-500 hover:bg-amber-500/20"
                                 />
                                 <ScoreButton 
                                   label="PEN" 
                                   pts={1} 
-                                  variant="blue" 
+                                  variant="purple" 
                                   onClick={() => recordPoint(isSwapped ? 2 : 1, 'Penalty', 1, currentSet, pointCap)} 
                                   className="bg-orange-500/10 border-orange-500/30 text-orange-500 hover:bg-orange-500/20"
                                 />
@@ -3681,7 +3745,7 @@ function AppContent() {
                     {tournament && (
                       <span className={cn(
                         "text-[10px] px-2 py-0.5 rounded-full font-black uppercase tracking-widest",
-                        tournament.status === 'completed' ? "bg-green-500/10 text-green-400" : "bg-blue-500/10 text-blue-400"
+                        tournament.status === 'completed' ? "bg-green-500/10 text-green-400" : "bg-primary/10 text-primary"
                       )}>
                         {tournament.status || 'active'}
                       </span>
@@ -3691,22 +3755,22 @@ function AppContent() {
                   <div className="space-y-6">
                     <div className="grid grid-cols-2 gap-2 p-1 bg-background border border-border rounded-2xl">
                       <button 
+                        onClick={() => setTournamentProvider('clash')}
+                        className={cn(
+                          "py-2 px-4 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all",
+                          tournamentProvider === 'clash' ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-white"
+                        )}
+                      >
+                        Clash Engine
+                      </button>
+                      <button 
                         onClick={() => setTournamentProvider('challonge')}
                         className={cn(
                           "py-2 px-4 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all",
                           tournamentProvider === 'challonge' ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-white"
                         )}
                       >
-                        Challonge
-                      </button>
-                      <button 
-                        onClick={() => setTournamentProvider('startgg')}
-                        className={cn(
-                          "py-2 px-4 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all",
-                          tournamentProvider === 'startgg' ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-white"
-                        )}
-                      >
-                        Start.gg
+                        Challonge (Backup)
                       </button>
                     </div>
 
@@ -3881,7 +3945,7 @@ function AppContent() {
                     {tournament && tournament.status === 'completed' && (
                       <button 
                         onClick={() => handleActivateTournament(tournament)}
-                        className="w-full bg-blue-500/10 hover:bg-blue-500/20 text-blue-500 border border-blue-500/30 px-6 py-3 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2"
+                        className="w-full bg-primary/10 hover:bg-primary/20 text-primary border border-primary/30 px-6 py-3 rounded-xl font-bold text-xs transition-all flex items-center justify-center gap-2"
                       >
                         <RefreshCw size={16} />
                         RE-ACTIVATE TOURNAMENT
@@ -4323,7 +4387,7 @@ function AppContent() {
                                   onChange={handleParticipantExcelUpload}
                                   className="absolute inset-0 opacity-0 cursor-pointer z-10"
                                 />
-                                <button className="px-4 py-2 bg-blue-500/10 text-blue-400 border border-blue-500/20 rounded-full font-black text-[10px] uppercase tracking-widest hover:bg-blue-500/20 transition-all flex items-center gap-2">
+                                <button className="px-4 py-2 bg-primary/10 text-primary border border-primary/20 rounded-full font-black text-[10px] uppercase tracking-widest hover:bg-primary/20 transition-all flex items-center gap-2">
                                   {isParsingExcel ? <RefreshCw className="animate-spin" size={12} /> : <FileSpreadsheet size={12} />}
                                   Upload Excel
                                 </button>
@@ -4349,14 +4413,14 @@ function AppContent() {
                         <div className="space-y-4">
                           <div className="flex items-center justify-between">
                             <h4 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
-                              <Layout size={18} className="text-blue-400" />
+                              <Layout size={18} className="text-primary" />
                               Clash Sync
                             </h4>
                               <div className="flex gap-2">
                                 <button
                                   onClick={fetchWpPlayers}
                                   disabled={isFetchingWp}
-                                  className="p-2.5 bg-background border border-border rounded-xl text-blue-400 hover:border-blue-400/30 transition-all disabled:opacity-50"
+                                  className="p-2.5 bg-background border border-border rounded-xl text-primary hover:border-primary/30 transition-all disabled:opacity-50"
                                   title="Fetch Players"
                                 >
                                   <RefreshCw className={cn(isFetchingWp && "animate-spin")} size={18} />
@@ -4368,6 +4432,14 @@ function AppContent() {
                                 >
                                   {isSyncingToWp ? <RefreshCw size={14} className="animate-spin" /> : <Globe size={14} />}
                                   Sync to WordPress
+                                </button>
+                                <button
+                                  onClick={pushToClash}
+                                  disabled={isPushingToClash}
+                                  className="px-6 py-2.5 bg-primary/10 text-primary border border-primary/20 rounded-full font-black text-xs uppercase tracking-widest hover:bg-primary/20 transition-all flex items-center gap-2"
+                                >
+                                  {isPushingToClash ? <RefreshCw size={14} className="animate-spin" /> : <Database size={14} />}
+                                  Push to Clash
                                 </button>
                                 {tournament.status === 'completed' && (
                                   <button
@@ -4554,7 +4626,7 @@ function AppContent() {
                                       <div className="flex items-center gap-2 mt-1">
                                         <span className={cn(
                                           "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
-                                          m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
+                                          m.round > 0 ? "bg-primary/10 text-primary" : "bg-orange-500/10 text-orange-400"
                                         )}>
                                           {getMatchStageName(m)}
                                         </span>
@@ -4568,7 +4640,7 @@ function AppContent() {
                                     "text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-widest flex items-center gap-1.5 w-fit",
                                     isPending ? "bg-primary/10 text-primary ring-1 ring-primary/50" : 
                                     (assignment?.status === 'grabbed' ? "bg-yellow-400/10 text-yellow-400" : 
-                                     assignment?.status === 'assigned' ? "bg-blue-500/10 text-blue-400" :
+                                     assignment?.status === 'assigned' ? "bg-primary/10 text-primary" :
                                      displayUser ? "bg-primary/10 text-primary" : "bg-background text-muted-foreground")
                                   )}>
                                     {isPending ? (
@@ -4747,7 +4819,7 @@ function AppContent() {
                           onClick={() => setShowStatsLegend(!showStatsLegend)}
                           className="flex items-center gap-2 px-3 py-1.5 bg-white/5 border border-border rounded-xl text-[10px] font-black text-muted-foreground hover:text-white hover:border-white/20 transition-all uppercase tracking-widest"
                         >
-                          <Info size={14} className="text-blue-400" />
+                          <Info size={14} className="text-primary" />
                           Stats Info
                         </button>
 
@@ -4778,18 +4850,18 @@ function AppContent() {
                     </div>
 
                     {showStatsLegend && (
-                      <div className="p-6 bg-blue-500/5 border-b border-border animate-in fade-in slide-in-from-top-2">
+                      <div className="p-6 bg-primary/5 border-b border-border animate-in fade-in slide-in-from-top-2">
                         <div className="mb-4 flex items-center justify-between">
-                          <h4 className="text-[10px] font-black text-blue-400 uppercase tracking-[0.2em]">Win Conditions (WCON) Legend</h4>
+                          <h4 className="text-[10px] font-black text-primary uppercase tracking-[0.2em]">Win Conditions (WCON) Legend</h4>
                           <p className="text-[10px] font-bold text-muted-foreground italic uppercase tracking-widest">Note: /E = Average per event</p>
                         </div>
                         <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-5 gap-6">
                           <div className="space-y-1">
-                            <p className="text-[10px] font-black text-blue-400 uppercase tracking-widest">EXT - Extreme Finish</p>
+                            <p className="text-[10px] font-black text-primary uppercase tracking-widest">EXT - Extreme Finish</p>
                             <p className="text-xs text-muted-foreground leading-relaxed">When a player scores <span className="text-white font-bold">3 points</span> after their opponents Beyblade enter the extreme zone.</p>
                           </div>
                           <div className="space-y-1">
-                            <p className="text-[10px] font-black text-purple-400 uppercase tracking-widest">OVR - Over Finish</p>
+                            <p className="text-[10px] font-black text-primary uppercase tracking-widest">OVR - Over Finish</p>
                             <p className="text-xs text-muted-foreground leading-relaxed">Scores <span className="text-white font-bold">2 points</span> when their opponents bey enters one of the over pockets.</p>
                           </div>
                           <div className="space-y-1">
@@ -4869,10 +4941,10 @@ function AppContent() {
                                 <td className="px-8 py-6">
                                   <span className="text-sm font-black text-primary">{p.wins}W - {p.losses}L</span>
                                 </td>
-                                <td className="px-8 py-6 text-sm font-bold text-blue-400">{p.ext}</td>
-                                <td className="px-8 py-6 text-sm font-bold text-blue-400">{p.ovr}</td>
-                                <td className="px-8 py-6 text-sm font-bold text-blue-400">{p.bur}</td>
-                                <td className="px-8 py-6 text-sm font-bold text-blue-400">{p.spn}</td>
+                                <td className="px-8 py-6 text-sm font-bold text-primary">{p.ext}</td>
+                                <td className="px-8 py-6 text-sm font-bold text-primary">{p.ovr}</td>
+                                <td className="px-8 py-6 text-sm font-bold text-primary">{p.bur}</td>
+                                <td className="px-8 py-6 text-sm font-bold text-primary">{p.spn}</td>
                                 <td className="px-8 py-6 text-sm font-bold text-orange-400">{p.pen}</td>
                                 <td className="px-8 py-6 text-right">
                                   <span className="text-lg font-black text-white tabular-nums">{p.points}</span>
@@ -4955,10 +5027,10 @@ function AppContent() {
                                     <span className="text-sm font-bold text-red-400">{stats.l || 0}</span>
                                   </td>
                                   <td className="px-8 py-6">
-                                    <span className="text-sm font-bold text-blue-400">{stats.extfin || stats.extfin_avg || stats.ext || stats.ext_avg || 0}</span>
+                                    <span className="text-sm font-bold text-primary">{stats.extfin || stats.extfin_avg || stats.ext || stats.ext_avg || 0}</span>
                                   </td>
                                   <td className="px-8 py-6">
-                                    <span className="text-sm font-bold text-purple-400">{stats.ovrfin || stats.ovrfin_avg || stats.ovr || stats.ovr_avg || 0}</span>
+                                    <span className="text-sm font-bold text-primary">{stats.ovrfin || stats.ovrfin_avg || stats.ovr || stats.ovr_avg || 0}</span>
                                   </td>
                                   <td className="px-8 py-6">
                                     <span className="text-sm font-bold text-orange-400">{stats.burfin || stats.burfin_avg || stats.bur || stats.bur_avg || 0}</span>
@@ -5043,7 +5115,7 @@ function AppContent() {
                                     <td className="px-8 py-6">
                                       <span className={cn(
                                         "text-[10px] px-2 py-1 rounded font-black uppercase tracking-widest",
-                                        request.isRemoteSignIn ? "bg-blue-500/10 text-blue-400" : "bg-purple-500/10 text-purple-400"
+                                        request.isRemoteSignIn ? "bg-primary/10 text-primary" : "bg-primary/10 text-primary"
                                       )}>
                                         {request.isRemoteSignIn ? `Remote: ${request.name}` : 'New Temp Ref'}
                                       </span>
@@ -5256,13 +5328,13 @@ function AppContent() {
                             <p className="text-[10px] uppercase tracking-widest text-muted-foreground font-bold mb-2">Permissions</p>
                             <div className="flex flex-wrap gap-2">
                               {role.permissions.can_manage_users && (
-                                <span className="px-2 py-1 bg-blue-500/10 text-blue-400 text-[9px] font-bold rounded uppercase tracking-wider">Users</span>
+                                <span className="px-2 py-1 bg-primary/10 text-primary text-[9px] font-bold rounded uppercase tracking-wider">Users</span>
                               )}
                               {role.permissions.can_assign_matches && (
                                 <span className="px-2 py-1 bg-green-500/10 text-green-400 text-[9px] font-bold rounded uppercase tracking-wider">Matches</span>
                               )}
                               {role.permissions.can_view_logs && (
-                                <span className="px-2 py-1 bg-purple-500/10 text-purple-400 text-[9px] font-bold rounded uppercase tracking-wider">Logs</span>
+                                <span className="px-2 py-1 bg-primary/10 text-primary text-[9px] font-bold rounded uppercase tracking-wider">Logs</span>
                               )}
                               {role.permissions.can_ref_matches && (
                                 <span className="px-2 py-1 bg-orange-500/10 text-orange-400 text-[9px] font-bold rounded uppercase tracking-wider">Ref Matches</span>
@@ -5329,12 +5401,12 @@ function AppContent() {
                                   </span>
                                 </td>
                                 <td className="px-8 py-6 text-center">
-                                  <span className="text-sm font-mono font-black text-blue-400 bg-blue-400/10 px-3 py-1 rounded-full">
+                                  <span className="text-sm font-mono font-black text-primary bg-primary/10 px-3 py-1 rounded-full">
                                     {usage.wordpressCount || 0}
                                   </span>
                                 </td>
                                 <td className="px-8 py-6 text-center">
-                                  <span className="text-sm font-mono font-black text-purple-400 bg-purple-400/10 px-3 py-1 rounded-full">
+                                  <span className="text-sm font-mono font-black text-primary bg-primary/10 px-3 py-1 rounded-full">
                                     {usage.discordCount || 0}
                                   </span>
                                 </td>
@@ -5440,7 +5512,7 @@ function AppContent() {
                           <div className="flex justify-between items-center mb-4">
                             <span className={cn(
                               "text-[8px] px-1.5 py-0.5 rounded font-black uppercase tracking-widest",
-                              m.round > 0 ? "bg-blue-500/10 text-blue-400" : "bg-orange-500/10 text-orange-400"
+                              m.round > 0 ? "bg-primary/10 text-primary" : "bg-orange-500/10 text-orange-400"
                             )}>
                               {getMatchStageName(m)}
                             </span>
@@ -5828,8 +5900,8 @@ function AppContent() {
                   {tournament && !tournament.url.includes('challonge.com') && !tournament.url.includes('start.gg') && (
                     <div className="w-full space-y-4 mb-8 p-4 bg-white/5 rounded-2xl border border-border">
                       <div className="flex items-center gap-2 mb-2">
-                        <Layout size={16} className="text-blue-400" />
-                        <span className="text-[10px] font-black text-blue-400 uppercase tracking-widest">SportsPress Sync Settings</span>
+                        <Layout size={16} className="text-primary" />
+                        <span className="text-[10px] font-black text-primary uppercase tracking-widest">SportsPress Sync Settings</span>
                       </div>
                       <div className="grid grid-cols-2 gap-4">
                         <div className="space-y-1 text-left">
@@ -6033,8 +6105,8 @@ function AppContent() {
                         </div>
                       </div>
                       <div className="bg-white/5 rounded-xl p-3 border border-white/5 flex items-center gap-3">
-                        <div className="p-2 bg-blue-500/10 rounded-lg">
-                          <Globe className="text-blue-500" size={16} />
+                        <div className="p-2 bg-primary/10 rounded-lg">
+                          <Globe className="text-primary" size={16} />
                         </div>
                         <div>
                           <p className="text-[10px] text-muted-foreground font-bold uppercase">WP API</p>
@@ -6155,13 +6227,13 @@ export default function App() {
   );
 }
 
-function ScoreButton({ label, pts, onClick, variant = 'blue', className }: { label: string, pts: number, onClick: () => void, variant?: 'blue' | 'red', className?: string }) {
+function ScoreButton({ label, pts, onClick, variant = 'purple', className }: { label: string, pts: number, onClick: () => void, variant?: 'purple' | 'red', className?: string }) {
   return (
     <button 
       onClick={onClick}
       className={cn(
         "relative py-2 px-1 sm:py-3 sm:px-2 rounded-xl sm:rounded-2xl border-2 font-black transition-all flex flex-col items-center justify-center gap-0.5 sm:gap-1 group overflow-hidden w-full h-full min-h-[44px] sm:min-h-[60px] md:min-h-[80px] touch-none",
-        variant === 'blue' 
+        variant === 'purple' 
           ? "border-primary/30 text-primary bg-primary/5 hover:bg-primary/20 hover:border-primary/60 shadow-lg shadow-primary/10" 
           : "border-red-500/30 text-red-500 bg-red-500/5 hover:bg-red-500/20 hover:border-red-500/60 shadow-lg shadow-red-500/10",
         className
@@ -6171,7 +6243,7 @@ function ScoreButton({ label, pts, onClick, variant = 'blue', className }: { lab
       <span className="text-sm sm:text-lg md:text-2xl font-black leading-none">+{pts}</span>
       <div className={cn(
         "absolute bottom-0 left-0 w-full h-1 transition-all duration-300 scale-x-0 group-hover:scale-x-100",
-        variant === 'blue' ? "bg-primary shadow-[0_0_10px_rgba(168,85,247,0.8)]" : "bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.8)]"
+        variant === 'purple' ? "bg-primary shadow-[0_0_10px_rgba(168,85,247,0.8)]" : "bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.8)]"
       )} />
     </button>
   );

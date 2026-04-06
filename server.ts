@@ -717,40 +717,6 @@ async function startServer() {
     }
   });
 
-  // Start.gg Proxy API
-  app.post("/api/startgg/gql", async (req, res) => {
-    const apiKey = process.env.STARTGG_API_KEY;
-
-    if (!apiKey) {
-      return res.status(500).json({ error: "STARTGG_API_KEY is not configured on the server." });
-    }
-
-    try {
-      const response = await fetch("https://api.start.gg/gql/alpha", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(req.body),
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        return res.status(response.status).json({ 
-          error: "Start.gg API Error", 
-          details: errorText 
-        });
-      }
-
-      const data = await response.json();
-      res.status(response.status).json(data);
-    } catch (error: any) {
-      console.error("Start.gg Proxy Error:", error);
-      res.status(500).json({ error: "Failed to communicate with Start.gg API", details: error.message });
-    }
-  });
-
   // Vite middleware for development
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

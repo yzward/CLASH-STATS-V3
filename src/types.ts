@@ -1,4 +1,4 @@
-export type TournamentProvider = 'challonge' | 'startgg';
+export type TournamentProvider = 'challonge' | 'clash';
 
 export interface TournamentService {
   syncTournament(id: string, user?: { uid: string, username: string } | null): Promise<Tournament>;
@@ -6,6 +6,7 @@ export interface TournamentService {
   reopenMatch(tournamentId: string | number, matchId: string | number, user?: { uid: string, username: string } | null): Promise<void>;
   scanTournaments(user?: { uid: string, username: string } | null): Promise<any[]>;
   parseTournamentId(input: string, communityId?: string): { id: string, communityId?: string };
+  createTournament?(name: string, type: string, options?: any): Promise<Tournament>;
 }
 
 export interface Participant {
