@@ -1,4 +1,4 @@
-export type TournamentProvider = 'challonge' | 'clash';
+export type TournamentProvider = 'challonge' | 'startgg';
 
 export interface TournamentService {
   syncTournament(id: string, user?: { uid: string, username: string } | null): Promise<Tournament>;

@@ -7,11 +7,11 @@
   --color-primary: #7c3aed; /* purple-600 */
   --color-primary-foreground: #ffffff;
   
-  --color-secondary: #1a1a1a; /* dark gray */
-  --color-secondary-foreground: #ffffff;
+  --color-secondary: #1e1b4b; /* indigo-950/deep purple */
+  --color-secondary-foreground: #e9d5ff; /* purple-200 */
   
-  --color-accent: #facc15; /* yellow-400 */
-  --color-accent-foreground: #000000;
+  --color-accent: #a855f7; /* purple-500 */
+  --color-accent-foreground: #ffffff;
   
   --color-background: #000000;
   --color-foreground: #ffffff;
@@ -19,10 +19,10 @@
   --color-card: #0a0a0a;
   --color-card-foreground: #ffffff;
   
-  --color-border: #262626;
-  --color-input: #262626;
+  --color-border: #1a1a1a;
+  --color-input: #1a1a1a;
   
-  --color-muted: #262626;
+  --color-muted: #1a1a1a;
   --color-muted-foreground: #a1a1aa;
 }
 

@@ -87,7 +87,6 @@ import {
   Timestamp
 } from 'firebase/firestore';
 import * as challongeService from './services/challongeService';
-import * as clashService from './services/clashService';
 import { Tournament, Match, Participant, MatchLog, MatchAssignment, UserProfile, CustomRole, TournamentProvider } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Logo } from './components/Logo';
@@ -150,12 +149,11 @@ function AppContent() {
   const [showCreateTournament, setShowCreateTournament] = useState(false);
   const [showCreateUser, setShowCreateUser] = useState(false);
   const [tournamentId, setTournamentId] = useState('');
-  const [tournamentProvider, setTournamentProvider] = useState<TournamentProvider>('clash');
+  const [tournamentProvider, setTournamentProvider] = useState<TournamentProvider>('challonge');
 
   const getService = useMemo(() => {
-    if (tournamentProvider === 'clash') return clashService;
     return challongeService;
-  }, [tournamentProvider]);
+  }, []);
 
   const [communityId, setCommunityId] = useState('');
   const [tournament, setTournament] = useState<Tournament | null>(null);
@@ -1289,7 +1287,7 @@ function AppContent() {
     );
   };
 
-  const syncToClash = async () => {
+  const syncToWordPress = async () => {
     if (!tournament) return;
     setIsSyncingToWp(true);
     try {
@@ -1316,20 +1314,6 @@ function AppContent() {
       toast.error('Failed to sync to WordPress');
     } finally {
       setIsSyncingToWp(false);
-    }
-  };
-
-  const pushToClash = async () => {
-    if (!tournament) return;
-    setIsPushingToClash(true);
-    try {
-      await clashService.pushParticipants(tournament.id.toString(), tournament.participants);
-      toast.success('Participants pushed to Clash Engine');
-    } catch (error: any) {
-      console.error('Push to Clash Error:', error);
-      toast.error('Failed to push to Clash Engine');
-    } finally {
-      setIsPushingToClash(false);
     }
   };
 
@@ -1406,45 +1390,7 @@ function AppContent() {
     }
     setIsCreatingTournament(true);
     try {
-      if (tournamentProvider === 'clash') {
-        // Clash Engine Creation
-        const data = await clashService.createTournament(newTournamentName, newTournamentType, {
-          dashboard_public: true
-        });
-        
-        toast.success('Tournament created on Clash Engine');
-        setNewTournamentName('');
-        setTournamentId(data.id.toString());
-        
-        // After creating, sync SportsPress players
-        let playersToSync = wpPlayers;
-        if (playersToSync.length === 0) {
-          try {
-            const response = await loggedFetch('/api/wordpress/players', undefined, 'wordpress');
-            if (response.ok) {
-              playersToSync = await response.json();
-              setWpPlayers(playersToSync);
-            }
-          } catch (e) {
-            console.error('Failed to fetch WP players for sync:', e);
-          }
-        }
-        
-        if (playersToSync.length > 0) {
-          try {
-            await clashService.pushParticipants(data.id.toString(), playersToSync);
-            toast.success(`Synced ${playersToSync.length} SportsPress players to tournament`);
-          } catch (e) {
-            console.error('Failed to push participants:', e);
-            toast.error('Failed to sync players to tournament');
-          }
-        }
-        
-        handleSync();
-        return;
-      }
-
-      // Challonge Creation (Backup)
+      // Challonge Creation
       const tournamentData: any = {
         name: newTournamentName,
         tournament_type: newTournamentType,
@@ -2083,15 +2029,6 @@ function AppContent() {
         }
         
         await getService.updateMatchResult(tournament.id, currentMatch.id, reportScore1, reportScore2, winnerId, getLoggingUser());
-        
-        // Data Mirroring: Send a copy to Railway if using Challonge
-        if (tournamentProvider === 'challonge') {
-          try {
-            await clashService.updateMatchResult(tournament.id, currentMatch.id, reportScore1, reportScore2, winnerId);
-          } catch (mirrorError) {
-            console.warn('Mirroring to Railway failed:', mirrorError);
-          }
-        }
       }
       
       // Update assignment status
@@ -3753,27 +3690,6 @@ function AppContent() {
                   </div>
                   
                   <div className="space-y-6">
-                    <div className="grid grid-cols-2 gap-2 p-1 bg-background border border-border rounded-2xl">
-                      <button 
-                        onClick={() => setTournamentProvider('clash')}
-                        className={cn(
-                          "py-2 px-4 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all",
-                          tournamentProvider === 'clash' ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-white"
-                        )}
-                      >
-                        Clash Engine
-                      </button>
-                      <button 
-                        onClick={() => setTournamentProvider('challonge')}
-                        className={cn(
-                          "py-2 px-4 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all",
-                          tournamentProvider === 'challonge' ? "bg-primary text-primary-foreground shadow-lg shadow-primary/20" : "text-muted-foreground hover:text-white"
-                        )}
-                      >
-                        Challonge (Backup)
-                      </button>
-                    </div>
-
                     <div className="grid grid-cols-1 gap-4">
                       <div className="space-y-1.5">
                         <label className="text-[10px] font-black text-muted-foreground uppercase tracking-widest ml-1">Tournament ID or URL</label>
@@ -4026,12 +3942,12 @@ function AppContent() {
                       Export to Sheet
                     </button>
                     <button 
-                      onClick={syncToClash}
+                      onClick={syncToWordPress}
                       disabled={isSyncingToWp || !tournament}
                       className="w-full bg-green-500/10 hover:bg-green-500/20 text-green-500 border border-green-500/20 px-6 py-3 rounded-xl font-black text-xs transition-all flex items-center justify-center gap-2 disabled:opacity-50"
                     >
                       {isSyncingToWp ? <RefreshCw className="animate-spin" size={16} /> : <Send size={16} />}
-                      Sync to Clash Stats
+                      Sync to WordPress
                     </button>
                     <div className="space-y-2">
                       <div className="flex gap-2">
@@ -4414,7 +4330,7 @@ function AppContent() {
                           <div className="flex items-center justify-between">
                             <h4 className="text-sm font-black text-white uppercase tracking-widest flex items-center gap-2">
                               <Layout size={18} className="text-primary" />
-                              Clash Sync
+                              WordPress Sync
                             </h4>
                               <div className="flex gap-2">
                                 <button
@@ -4426,24 +4342,16 @@ function AppContent() {
                                   <RefreshCw className={cn(isFetchingWp && "animate-spin")} size={18} />
                                 </button>
                                 <button
-                                  onClick={syncToClash}
+                                  onClick={syncToWordPress}
                                   disabled={isSyncingToWp}
                                   className="px-6 py-2.5 bg-primary/10 text-primary border border-primary/20 rounded-full font-black text-xs uppercase tracking-widest hover:bg-primary/20 transition-all flex items-center gap-2"
                                 >
                                   {isSyncingToWp ? <RefreshCw size={14} className="animate-spin" /> : <Globe size={14} />}
                                   Sync to WordPress
                                 </button>
-                                <button
-                                  onClick={pushToClash}
-                                  disabled={isPushingToClash}
-                                  className="px-6 py-2.5 bg-primary/10 text-primary border border-primary/20 rounded-full font-black text-xs uppercase tracking-widest hover:bg-primary/20 transition-all flex items-center gap-2"
-                                >
-                                  {isPushingToClash ? <RefreshCw size={14} className="animate-spin" /> : <Database size={14} />}
-                                  Push to Clash
-                                </button>
                                 {tournament.status === 'completed' && (
                                   <button
-                                    onClick={syncToClash}
+                                    onClick={syncToWordPress}
                                     disabled={isSyncingToWp}
                                     className="px-6 py-2.5 bg-green-500/10 text-green-500 border border-green-500/20 rounded-full font-black text-xs uppercase tracking-widest hover:bg-green-500/20 transition-all flex items-center gap-2"
                                   >
@@ -4457,7 +4365,7 @@ function AppContent() {
                           <div className="bg-background border border-border rounded-2xl overflow-hidden shadow-inner">
                             <div className="p-5 border-b border-border space-y-5 bg-white/5">
                               <div className="flex items-center justify-between">
-                                <span className="text-xs font-black text-muted-foreground uppercase tracking-widest">Available Clash Players</span>
+                                <span className="text-xs font-black text-muted-foreground uppercase tracking-widest">Available WordPress Players</span>
                                 <button
                                   onClick={bulkAddWpPlayers}
                                   disabled={isSyncing || selectedWpPlayers.length === 0}
