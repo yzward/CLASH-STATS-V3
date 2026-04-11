@@ -1,8 +1,8 @@
 import * as React from 'react';
 import { useState, useEffect } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams } from 'next/navigation';
 import { Trophy, Users, Clock, RefreshCw, AlertCircle } from 'lucide-react';
-import * as clashService from '../services/clashService';
+import * as challongeService from '../services/challongeService';
 import { Tournament, Match, Participant } from '../types';
 import { motion, AnimatePresence } from 'motion/react';
 
@@ -15,7 +15,7 @@ export const LiveBracket: React.FC = () => {
   const fetchTournament = async () => {
     if (!tournamentId) return;
     try {
-      const data = await clashService.syncTournament(tournamentId);
+      const data = await challongeService.syncTournament(tournamentId);
       setTournament(data);
       setError(null);
     } catch (err: any) {
