@@ -1,5 +1,6 @@
 import 'server-only';
 import { HttpError } from '../http';
+import { fetchRetry } from './retry';
 import type { EventData, EventMatch, MatchState, ReportInput } from '../types';
 
 const BASE = process.env.CHALLONGE_API_BASE ?? 'https://api.challonge.com/v1';
@@ -26,7 +27,7 @@ async function call<T>(path: string, init: { method?: string; body?: unknown } =
   const key = process.env.CHALLONGE_API_KEY;
   if (!key) throw new HttpError(500, 'CHALLONGE_API_KEY is not set');
   const sep = path.includes('?') ? '&' : '?';
-  const res = await fetch(`${BASE}/${path}${sep}api_key=${encodeURIComponent(key)}`, {
+  const res = await fetchRetry(`${BASE}/${path}${sep}api_key=${encodeURIComponent(key)}`, {
     method: init.method ?? 'GET',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: init.body ? JSON.stringify(init.body) : undefined,

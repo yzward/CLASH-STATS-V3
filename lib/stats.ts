@@ -115,6 +115,19 @@ export async function saveStats(input: StatsInput): Promise<StatsResult> {
     const { data, error } = await db.from('matches').insert(row).select('id').single();
     if (error) throw new HttpError(500, error.message);
     matchId = data.id;
+    // Two devices (or a retry) can save the same bracket match at the same moment. Keep exactly one row:
+    // every writer looks at all rows for this match and only the lowest id survives.
+    if (match && ev) {
+      const col = ev.source === 'engine' ? 'bracket_match_id' : 'challonge_match_id';
+      let q = db.from('matches').select('id').eq(col, match.id);
+      if (ev.source === 'challonge') q = tournamentId ? q.eq('tournament_id', tournamentId) : q.is('tournament_id', null);
+      const { data: twins } = await q;
+      const keep = (twins ?? []).map((t) => t.id).sort()[0];
+      if (keep && keep !== matchId) {
+        await db.from('matches').delete().eq('id', matchId);
+        return { status: 'already_saved', matchId: keep };
+      }
+    }
   }
 
   const players = [
@@ -136,8 +149,18 @@ export async function saveStats(input: StatsInput): Promise<StatsResult> {
     created_at: new Date(e.at).toISOString(),
   }));
   if (finishes.length) {
-    const fe = await db.from('finish_events').insert(finishes);
+    const fe = await db.from('finish_events').insert(finishes).select('id');
     if (fe.error) throw new HttpError(500, fe.error.message);
+    // Same race on an existing CSP row: if another writer added finishes too, the set holding the lowest id wins.
+    const mine = (fe.data ?? []).map((x) => x.id);
+    const { data: all } = await db.from('finish_events').select('id').eq('match_id', matchId);
+    if ((all?.length ?? 0) > mine.length) {
+      const lowest = (all ?? []).map((x) => x.id).sort()[0];
+      if (!mine.includes(lowest)) {
+        await db.from('finish_events').delete().in('id', mine);
+        return { status: 'already_saved', matchId };
+      }
+    }
   }
   return { status: input.hold != null ? 'held' : 'saved', matchId };
 }

@@ -1,5 +1,6 @@
 import 'server-only';
 import { HttpError } from '../http';
+import { fetchRetry } from './retry';
 import type { EventData, EventMatch, MatchState, ReportInput } from '../types';
 
 const BASE = (process.env.BRACKET_ENGINE_URL ?? process.env.ENGINE_URL ?? 'https://bracket.clash.co.nz').replace(/\/$/, '');
@@ -19,12 +20,12 @@ async function call<T>(path: string, init: { method?: string; body?: unknown; ac
     headers['x-api-key'] = key;
     if (init.actor) headers['x-actor-id'] = init.actor;
   }
-  const res = await fetch(`${BASE}${path}`, {
+  const res = await fetchRetry(`${BASE}${path}`, {
     method: init.method ?? 'GET',
     headers,
     body: init.body ? JSON.stringify(init.body) : undefined,
     cache: 'no-store',
-  });
+  }, { retryOn: [409, 429, 502, 503, 504] }); // 409 = another result saved at the same moment
   const text = await res.text();
   let j: any = {}; // eslint-disable-line @typescript-eslint/no-explicit-any
   try { j = text ? JSON.parse(text) : {}; } catch {}
