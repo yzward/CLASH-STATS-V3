@@ -58,7 +58,7 @@ export function HeldResults() {
         <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/15 text-accent"><ShieldCheck size={20} /></span>
         <div className="flex-1">
           <h2 className="text-lg font-black italic">Results to approve</h2>
-          <p className="text-xs text-muted">Nothing counts for stats until you approve it. Check the sheet, then approve the event in one go.</p>
+          <p className="text-xs text-muted">Offline results wait here. Glance at anything flagged, then approve the event.</p>
         </div>
         <span className="rounded-full bg-yellow-400 px-2.5 py-0.5 text-xs font-black text-black">{total}</span>
       </div>
@@ -78,9 +78,9 @@ export function HeldResults() {
                   {flagged.length > 0 && <span className="text-yellow-300"> · {flagged.length} flagged</span>}
                 </p>
               </div>
-              <button onClick={() => setOpen(open === g.key ? '' : g.key)} aria-label="Review"
-                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted hover:text-white">
-                <ChevronDown size={18} className={`transition ${open === g.key ? 'rotate-180' : ''}`} />
+              <button onClick={() => setOpen(open === g.key ? '' : g.key)}
+                className="label flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 hover:text-white">
+                {open === g.key ? 'Hide' : 'See all'} <ChevronDown size={14} className={`transition ${open === g.key ? 'rotate-180' : ''}`} />
               </button>
             </div>
             <div className="flex gap-2">
@@ -95,14 +95,15 @@ export function HeldResults() {
                 </>
               ) : (
                 <button onClick={() => setConfirm(g.key)} className="btn btn-primary flex-1 !py-2">
-                  Approve all{flagged.length ? ` (${flagged.length} flagged)` : ''}
+                  Approve all {ids.length}
                 </button>
               )}
             </div>
 
-            {open === g.key && (
+            {(open === g.key || flagged.length > 0) && (
               <div className="space-y-1.5 pt-1">
-                {[...flagged, ...g.results.filter((r) => !r.flag)].map((r) => (
+                {flagged.length > 0 && open !== g.key && <p className="label text-yellow-300">Worth a look</p>}
+                {(open === g.key ? [...flagged, ...g.results.filter((r) => !r.flag)] : flagged).map((r) => (
                   <div key={r.id} className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 ${r.flag?.startsWith('disputed') ? 'border-red-500/40 bg-red-500/[0.06]' : r.flag ? 'border-yellow-500/30 bg-yellow-500/[0.05]' : 'border-border'}`}>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm">

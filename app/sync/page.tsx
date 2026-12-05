@@ -1,10 +1,10 @@
 'use client';
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
 import { postJson } from '@/lib/client';
-import { PageHeader, Pill, SectionTitle } from '@/components/ui';
-import { Clock, Download, FileSpreadsheet, Sparkles } from 'lucide-react';
+import { PageHeader, SectionTitle } from '@/components/ui';
+import { AlertTriangle, ArrowLeftRight, Check, ChevronDown, Download, FileSpreadsheet, Sparkles } from 'lucide-react';
 import { fromDevice, saveFile, workbook } from '@/lib/workbook';
 import { download, finishesCsv, matchesCsv } from '@/lib/csv';
 import { tally, scoresCsv } from '@/lib/scoring';
@@ -29,7 +29,6 @@ interface Proposal {
   aiUsed: boolean;
 }
 
-const CONF = { exact: 'good', high: 'good', medium: 'warn', low: 'bad' } as const;
 
 export default function Sync() {
   const me = useMe();
@@ -38,6 +37,7 @@ export default function Sync() {
   const [eventKey, setEventKey] = useState('');
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [items, setItems] = useState<Item[]>([]);
+  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [done, setDone] = useState<{ localId: string; ok: boolean; error?: string; pushed?: boolean; status?: string }[] | null>(null);
@@ -124,7 +124,7 @@ export default function Sync() {
       <PageHeader back="/" backLabel="Home" title="Sync & export" right={<AuthBar me={me} />}
         subtitle="Match what was scored on this device to the event, check it, then send it for approval." />
 
-      {me?.canExport && <div className="flex flex-wrap gap-2">
+      {me?.canExport && !proposal && <div className="flex flex-wrap gap-2">
         <button disabled={!list.length} onClick={() => saveFile(`clash-results-${stamp}.xlsx`, workbook(list.map(fromDevice)))}
           className="btn btn-primary"><FileSpreadsheet size={14} /> Excel workbook</button>
         <button disabled={!list.length} onClick={() => download(`clash-matches-${stamp}.csv`, matchesCsv(list))}
@@ -178,72 +178,100 @@ export default function Sync() {
         </section>
       ) : (
         <section className="space-y-3">
-          <div className="card flex flex-wrap items-center gap-2 p-4 text-sm">
-            <span className="font-display text-lg font-black italic">{proposal.event?.name ?? 'No bracket'}</span>
-            <span className="text-xs text-muted">
-              {proposal.aiUsed ? 'Matched by names, times and AI. Check anything not marked exact.' : 'Matched by names and times. Check anything not marked exact.'}
-            </span>
-            <button onClick={() => setProposal(null)} className="btn btn-ghost ml-auto !py-1.5">Back</button>
-          </div>
-          {items.map((it) => {
-            const m = byId.get(it.localId)!;
-            const t = tally(m.events, m.rules);
-            const em = proposal.eventMatches.find((x) => x.id === it.eventMatchId);
+          {(() => {
+            const ok = (i: Item) => !i.warning && !!i.p1PlayerId && !!i.p2PlayerId && (i.confidence === 'exact' || i.confidence === 'high');
+            const check = items.filter((i) => !ok(i));
+            const name = (id: string | null) => proposal.roster.find((r) => r.id === id)?.name ?? 'Pick player';
             return (
-              <div key={it.localId} className={`card space-y-3 p-4 ${it.warning ? 'border-amber-500/40' : ''}`}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold">
-                    {m.p1Name} vs {m.p2Name}
-                  </span>
-                  <span className="text-[11px] text-muted">
-                    {t.winner === 1 ? m.p1Name : m.p2Name} won {scoresCsv(t, m.rules).csv} ·{' '}
-                    {new Date(m.startedAt).toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit' })} · ref {m.refName}
-                  </span>
-                  <span className="ml-auto"><Pill tone={CONF[it.confidence]}>{it.confidence}</Pill></span>
-                </div>
-                {it.reason && it.confidence !== 'exact' && <p className="flex items-center gap-1.5 text-xs text-muted">{/ min (after|before)/.test(it.reason) ? <Clock size={12} className="text-accent" /> : <Sparkles size={12} className="text-accent" />} {it.reason}</p>}
-                {it.warning && <p className="text-xs text-amber-400">⚠ {it.warning}</p>}
-                {proposal.event && (
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <select value={it.eventMatchId ?? ''} onChange={(e) => {
-                      const id = e.target.value || null;
-                      const x = proposal.eventMatches.find((y) => y.id === id);
-                      set(it.localId, { eventMatchId: id, pushResult: Boolean(x && x.state === 'open' && !m.pushed) });
-                    }} className="field min-w-0 flex-1 basis-full !py-2 sm:basis-auto">
-                      <option value="">Not a bracket match (stats only)</option>
-                      {proposal.eventMatches.map((x) => (
-                        <option key={x.id} value={x.id}>{x.label}{x.state === 'complete' ? ' (reported)' : ''}</option>
-                      ))}
-                    </select>
-                    {em && (
-                      <label className="flex items-center gap-1.5 text-xs text-muted">
-                        <input type="checkbox" checked={it.swap} onChange={(e) => set(it.localId, { swap: e.target.checked })} />
-                        Ref's player 1 is bracket player 2
-                      </label>
-                    )}
-                    {em?.state === 'open' && (
-                      <label className="flex items-center gap-1.5 text-xs text-muted">
-                        <input type="checkbox" checked={Boolean(it.pushResult)} onChange={(e) => set(it.localId, { pushResult: e.target.checked })} />
-                        Send result to bracket
-                      </label>
-                    )}
+              <>
+                <div className="card space-y-2 p-4">
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-display text-lg font-black italic">{proposal.event?.name ?? 'No bracket'}</p>
+                      <p className="text-sm">
+                        <span className="font-bold text-green-300">{items.length - check.length} ready</span>
+                        {check.length > 0 && <span className="font-bold text-yellow-300"> · {check.length} to check</span>}
+                      </p>
+                    </div>
+                    <button onClick={() => setProposal(null)} className="btn btn-ghost !py-1.5">Back</button>
                   </div>
-                )}
-                <div className="grid grid-cols-2 gap-2 text-sm">
-                  {([['p1PlayerId', m.p1Name], ['p2PlayerId', m.p2Name]] as const).map(([field, typed]) => (
-                    <label key={field} className="space-y-1">
-                      <span className="text-[11px] text-muted">Typed: "{typed}"</span>
-                      <select value={it[field] ?? ''} onChange={(e) => set(it.localId, { [field]: e.target.value || null })}
-                        className={`field !py-2 ${it[field] ? '' : '!border-red-500/40 text-red-300'}`}>
-                        <option value="">Pick player…</option>
-                        {proposal.roster.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                      </select>
-                    </label>
-                  ))}
+                  <p className="text-xs text-muted">Tap any match to change it. Ready ones were matched by name{proposal.aiUsed ? ', time or AI' : ' or time'}.</p>
                 </div>
-              </div>
+                {[...check, ...items.filter(ok)].map((it) => {
+                  const m = byId.get(it.localId)!;
+                  const t = tally(m.events, m.rules);
+                  const em = proposal.eventMatches.find((x) => x.id === it.eventMatchId);
+                  const good = ok(it);
+                  const isOpen = openIds.has(it.localId) || !good;
+                  const toggle = () => setOpenIds((s) => { const n = new Set(s); if (n.has(it.localId)) n.delete(it.localId); else n.add(it.localId); return n; });
+                  const [b1, b2] = it.swap ? [it.p2PlayerId, it.p1PlayerId] : [it.p1PlayerId, it.p2PlayerId];
+                  return (
+                    <div key={it.localId} className={`card overflow-hidden ${good ? '' : 'border-yellow-500/40'}`}>
+                      <button type="button" onClick={toggle} className="flex w-full items-center gap-3 p-4 text-left">
+                        <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full ${good ? 'bg-green-500/15 text-green-300' : 'bg-yellow-500/15 text-yellow-300'}`}>
+                          {good ? <Check size={15} /> : <AlertTriangle size={14} />}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-bold">
+                            {name(b1)} <span className="text-muted">v</span> {name(b2)}
+                            <span className="ml-2 font-mono text-xs font-normal text-muted">{scoresCsv(t, m.rules).csv}</span>
+                          </span>
+                          <span className="block truncate text-[11px] text-muted">
+                            {em ? em.label.split(':')[0] : 'Not a bracket match'} · typed &quot;{m.p1Name}&quot; v &quot;{m.p2Name}&quot;
+                          </span>
+                        </span>
+                        <ChevronDown size={16} className={`shrink-0 text-muted transition ${isOpen ? 'rotate-180' : ''}`} />
+                      </button>
+                      {isOpen && (
+                        <div className="space-y-3 border-t border-border p-4 pt-3">
+                          <p className={`text-xs ${it.warning ? 'text-amber-400' : 'text-muted'}`}>
+                            {it.warning ? `⚠ ${it.warning}` : !it.p1PlayerId || !it.p2PlayerId ? 'Pick both players.' : it.reason}
+                          </p>
+                          {proposal.event && (
+                            <select value={it.eventMatchId ?? ''} onChange={(e) => {
+                              const id = e.target.value || null;
+                              const x = proposal.eventMatches.find((y) => y.id === id);
+                              set(it.localId, { eventMatchId: id, pushResult: Boolean(x && x.state === 'open' && !m.pushed) });
+                            }} className="field w-full !py-2">
+                              <option value="">Not a bracket match (stats only)</option>
+                              {proposal.eventMatches.map((x) => (
+                                <option key={x.id} value={x.id}>{x.label}{x.state === 'complete' ? ' (reported)' : ''}</option>
+                              ))}
+                            </select>
+                          )}
+                          <div className="grid grid-cols-[1fr_auto_1fr] items-end gap-2 text-sm">
+                            {([['p1PlayerId', m.p1Name], ['p2PlayerId', m.p2Name]] as const).map(([field, typed], i) => (
+                              <Fragment key={field}>
+                                {i === 1 && (
+                                  <button type="button" onClick={() => set(it.localId, { swap: !it.swap })} aria-label="Swap sides"
+                                    className="btn btn-ghost mb-0.5 !px-2.5 !py-2"><ArrowLeftRight size={14} /></button>
+                                )}
+                                <label className="min-w-0 space-y-1">
+                                  <span className="block truncate text-[11px] text-muted">Typed &quot;{typed}&quot;</span>
+                                  <select value={it[field] ?? ''} onChange={(e) => set(it.localId, { [field]: e.target.value || null })}
+                                    className={`field w-full !py-2 ${it[field] ? '' : '!border-red-500/40 text-red-300'}`}>
+                                    <option value="">Pick player…</option>
+                                    {proposal.roster.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                                  </select>
+                                </label>
+                              </Fragment>
+                            ))}
+                          </div>
+                          {em?.state === 'open' && (
+                            <label className="flex items-center gap-2 text-xs text-muted">
+                              <input type="checkbox" checked={Boolean(it.pushResult)} onChange={(e) => set(it.localId, { pushResult: e.target.checked })} />
+                              Also send this result to the bracket
+                            </label>
+                          )}
+                          {good && <button type="button" onClick={toggle} className="label hover:text-white">Done</button>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </>
             );
-          })}
+          })()}
           {err && <p className="text-sm text-red-400">{err}</p>}
           <button disabled={!!busy || !items.some((i) => i.p1PlayerId && i.p2PlayerId)} onClick={commit}
             className="btn btn-gold w-full py-3.5">
