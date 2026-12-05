@@ -1,4 +1,4 @@
-import { refTag, requireRef } from '@/lib/auth';
+import { refTag, requireSyncer } from '@/lib/auth';
 import { HttpError, errorResponse } from '@/lib/http';
 import { parseEvents, parseRules } from '@/lib/parse';
 import { getEvent, report } from '@/lib/providers';
@@ -22,7 +22,7 @@ interface Item {
 
 export async function POST(req: Request) {
   try {
-    const ref = await requireRef();
+    const ref = await requireSyncer();
     const body = (await req.json()) as { eventKey?: string; items: Item[] };
     if (!Array.isArray(body.items) || body.items.length > 300) throw new HttpError(400, 'Bad request');
     let ev = body.eventKey ? await getEvent(body.eventKey) : null;

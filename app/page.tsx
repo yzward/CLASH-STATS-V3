@@ -1,5 +1,5 @@
 'use client';
-import { ChevronRight, RefreshCw, Swords, WifiOff } from 'lucide-react';
+import { ChevronRight, Download, RefreshCw, Swords, WifiOff } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -36,7 +36,9 @@ export default function Home() {
       <PageHeader right={<AuthBar me={me} />} />
 
       <div className="pt-4">
-        <p className="label text-accent">Clash League NZ</p>
+        <p className="label text-accent">
+          {me?.allowed ? `Tournament mode · ${me.ref?.role.replace('_', ' ')}${me.cached ? ' · offline, saved role' : ''}` : 'Clash League NZ'}
+        </p>
         <h1 className="mt-1 font-display text-4xl font-black italic leading-none tracking-tight">Event day scorer</h1>
         <p className="mt-2 text-sm text-muted">For refs and organisers. Works with Challonge, the Clash Engine, or no wifi at all.</p>
       </div>
@@ -80,12 +82,14 @@ export default function Home() {
       </Link>
 
       <Link href="/sync" className="card group flex items-center gap-3 p-5 hover:border-primary/40">
-        <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/5 text-white"><RefreshCw size={20} /></span>
+        <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/5 text-white">{me?.canSync ? <RefreshCw size={20} /> : <Download size={20} />}</span>
         <div className="flex-1">
-          <h2 className="text-lg font-black italic">Sync & export</h2>
-          <p className="text-xs text-muted">Match device scores to the event and save stats, or download CSV.</p>
+          <h2 className="text-lg font-black italic">{me?.canSync ? 'Sync & export' : 'Export'}</h2>
+          <p className="text-xs text-muted">
+            {me?.canSync ? 'Match device scores to the event and save stats, or download CSV.' : 'Download your scores as CSV. Syncing to stats is for refs and organisers.'}
+          </p>
         </div>
-        {pending > 0 ? <Pill tone="warn">{pending} to sync</Pill> : <ChevronRight className="text-muted" />}
+        {pending > 0 ? <Pill tone="warn">{pending} {me?.canSync ? 'to sync' : 'saved'}</Pill> : <ChevronRight className="text-muted" />}
       </Link>
     </main>
   );

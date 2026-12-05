@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { useMe } from '@/components/AuthBar';
 import { RulesPicker } from '@/components/Scorer';
 import { PageHeader, Pill, SectionTitle } from '@/components/ui';
 import { Download, Play, RefreshCw, X } from 'lucide-react';
@@ -11,6 +12,7 @@ import { allMatches, getKnownNames, refreshKnownNames, getDeviceRules, getRefNam
 
 export default function Offline() {
   const router = useRouter();
+  const me = useMe();
   const [list, setList] = useState<LocalMatch[]>([]);
   const [ref, setRef] = useState('');
   const [p1, setP1] = useState('');
@@ -19,6 +21,11 @@ export default function Offline() {
   const [rules, setRules] = useState<MatchRules | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [names, setNames] = useState<string[]>([]);
+
+  // Signed-in (or saved) refs don't need to type their own name.
+  useEffect(() => {
+    if (me?.ref?.name) setRef((r) => r || me.ref!.name);
+  }, [me]);
 
   useEffect(() => {
     const load = () => setList(allMatches());
@@ -113,7 +120,7 @@ export default function Offline() {
         })}
       </section>
 
-      {list.length > 0 && <Link href="/sync" className="btn btn-ghost w-full py-3.5"><RefreshCw size={16} /> Sync to an event</Link>}
+      {list.length > 0 && <Link href="/sync" className="btn btn-ghost w-full py-3.5">{me?.canSync ? <><RefreshCw size={16} /> Sync to an event</> : <><Download size={16} /> Export CSV</>}</Link>}
     </main>
   );
 }

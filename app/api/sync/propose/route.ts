@@ -1,4 +1,4 @@
-import { requireRef } from '@/lib/auth';
+import { requireSyncer } from '@/lib/auth';
 import { HttpError, errorResponse } from '@/lib/http';
 import { getEvent } from '@/lib/providers';
 import { propose, type LocalSummary } from '@/lib/sync';
@@ -8,7 +8,7 @@ export const maxDuration = 120;
 
 export async function POST(req: Request) {
   try {
-    await requireRef();
+    await requireSyncer();
     const body = (await req.json()) as { eventKey?: string; matches: LocalSummary[] };
     if (!Array.isArray(body.matches) || !body.matches.length || body.matches.length > 300) throw new HttpError(400, 'No matches to sync');
     const local = body.matches.map((m) => ({

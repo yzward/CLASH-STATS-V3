@@ -8,6 +8,25 @@ export interface Me {
   ref: { playerId: string | null; name: string; role: string; pass?: boolean } | null;
   allowed: boolean;
   canApprove?: boolean;
+  /** Can bulk-sync device scores to an event (full ref roles, not day passes). */
+  canSync?: boolean;
+  /** True when this came from the device cache because the server couldn't be reached. */
+  cached?: boolean;
+}
+
+const ME_KEY = 'clash-ref:me';
+/** How long a saved role keeps working offline. Day passes only last the day. */
+const KEEP_MS = { account: 14 * 86400_000, pass: 18 * 3600_000 };
+
+function savedMe(): Me | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(ME_KEY) ?? 'null') as { me: Me; at: number } | null;
+    if (!s?.me?.ref) return null;
+    if (Date.now() - s.at > (s.me.ref.pass ? KEEP_MS.pass : KEEP_MS.account)) return null;
+    return { ...s.me, cached: true };
+  } catch {
+    return null;
+  }
 }
 
 const ROLE_LABEL: Record<string, string> = { temp_ref: 'temp ref', remote_ref: 'remote ref' };
@@ -15,10 +34,18 @@ const ROLE_LABEL: Record<string, string> = { temp_ref: 'temp ref', remote_ref: '
 export function useMe() {
   const [me, setMe] = useState<Me | null>(null);
   useEffect(() => {
+    // Roles stick on the device so tournament mode still works with no wifi. The server re-checks on every write.
+    const offline = () => setMe(savedMe() ?? { ref: null, allowed: false });
+    if (!navigator.onLine) return offline();
     fetch('/api/me', { cache: 'no-store' })
-      .then((r) => r.json())
-      .then(setMe)
-      .catch(() => setMe({ ref: null, allowed: false }));
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((m: Me & { error?: string }) => {
+        if (m.error) return offline();
+        if (m.ref) localStorage.setItem(ME_KEY, JSON.stringify({ me: m, at: Date.now() }));
+        else localStorage.removeItem(ME_KEY);
+        setMe(m);
+      })
+      .catch(offline);
   }, []);
   return me;
 }
@@ -40,6 +67,7 @@ export function AuthBar({ me }: { me: Me | null }) {
         <button
           className="label hover:text-white"
           onClick={async () => {
+            localStorage.removeItem(ME_KEY);
             if (me.ref?.pass) await fetch('/api/ref-access', { method: 'DELETE' });
             else await browserClient().auth.signOut();
             location.reload();

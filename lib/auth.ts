@@ -72,6 +72,15 @@ export async function requireApprover(): Promise<Ref> {
   return ref;
 }
 
+/** Bulk sync of device scores: full ref roles only. Day passes push results live but don't bulk-sync. */
+export const canSync = (ref: Ref | null) => !!ref && !ref.passId && ALLOWED.includes(ref.role);
+
+export async function requireSyncer(): Promise<Ref> {
+  const ref = await requireRef();
+  if (!canSync(ref)) throw new HttpError(403, 'Temp and remote refs can\'t sync. Hand the device to an organiser, or export a CSV.');
+  return ref;
+}
+
 export const isAllowedRole = (role: string) => ALLOWED.includes(role);
 export const canApprove = (ref: Ref | null) => !!ref && !ref.passId && APPROVERS.includes(ref.role);
 

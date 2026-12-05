@@ -143,10 +143,14 @@ export default function Sync() {
         </div>
       )}
 
-      {me && !me.allowed ? (
+      {me && !me.canSync ? (
         <p className="card p-5 text-sm text-muted">
-          Syncing saves official stats, so it needs a signed-in ref or organiser. Exports work without signing in.
+          {me.ref?.pass
+            ? 'Temp and remote refs can\'t sync. Hand this device to an organiser, or export the CSV above and send it to them.'
+            : 'Syncing saves official stats, so it needs a signed-in ref or organiser. Exports work without signing in.'}
         </p>
+      ) : me?.cached ? (
+        <p className="card p-5 text-sm text-muted">You&apos;re offline. Your scores are safe on this device. Sync when you&apos;re back on wifi.</p>
       ) : !proposal ? (
         <section className="space-y-3">
           <SectionTitle>Event</SectionTitle>
