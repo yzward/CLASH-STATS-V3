@@ -2,7 +2,7 @@ import 'server-only';
 import { HttpError } from '../http';
 import type { EventData, EventMatch, MatchState, ReportInput } from '../types';
 
-const BASE = (process.env.ENGINE_URL ?? 'https://bracket.clash.co.nz').replace(/\/$/, '');
+const BASE = (process.env.BRACKET_ENGINE_URL ?? process.env.ENGINE_URL ?? 'https://bracket.clash.co.nz').replace(/\/$/, '');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function parseEngineId(input: string): string {
@@ -14,8 +14,8 @@ export function parseEngineId(input: string): string {
 async function call<T>(path: string, init: { method?: string; body?: unknown; actor?: string } = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/json' };
   if (init.method && init.method !== 'GET') {
-    const key = process.env.ENGINE_API_KEY;
-    if (!key) throw new HttpError(500, 'ENGINE_API_KEY is not set');
+    const key = process.env.BRACKET_ENGINE_API_KEY ?? process.env.ENGINE_API_KEY;
+    if (!key) throw new HttpError(500, 'BRACKET_ENGINE_API_KEY is not set');
     headers['x-api-key'] = key;
     if (init.actor) headers['x-actor-id'] = init.actor;
   }
