@@ -49,8 +49,8 @@ export async function POST(req: Request) {
         const stats = await saveStats({
           ev, match, p1PlayerId: p1, p2PlayerId: p2, refPlayerId: ref.playerId, rules, events,
           playedAt: it.startedAt, reportedToSource: pushed || match?.state === 'complete',
-          // Synced results wait for an organiser unless an organiser is the one syncing.
-          hold: holdReason(it.signOff) ?? (ref.perms.approve && !ref.passId ? null : `synced by ${ref.name}`),
+          // Every result waits for post-event approval; offline syncs are flagged as such.
+          hold: holdReason(it.signOff) ?? `offline, synced by ${ref.name}`,
         });
         results.push({ localId: it.localId, ok: true, pushed, ...stats });
         // Results change the bracket (next round fills in), so refresh before the next item.

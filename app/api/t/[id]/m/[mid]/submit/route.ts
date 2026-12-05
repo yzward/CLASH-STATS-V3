@@ -13,8 +13,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; mi
     const ref = await requireRef();
     const { id, mid } = await ctx.params;
     const { events, rules, startedAt, hold: signOffHold } = parseMatchBody(await req.json());
-    // Day-pass refs' stats always wait for an organiser.
-    const hold = signOffHold ?? (ref.passId && !ref.perms.approve ? `${ref.role.replace('_', ' ')} ${ref.name}` : null);
+    // Every result waits for post-event approval; flag anything an organiser should look at.
+    const hold = signOffHold ?? (ref.passId ? `${ref.role.replace('_', ' ')} ${ref.name}` : '');
     const r = reportFor(events, rules); // the server works the score out itself from the point log
     if (!r) throw new HttpError(400, 'Match is not finished');
     const { ev, match } = await findMatch(id, decodeURIComponent(mid));

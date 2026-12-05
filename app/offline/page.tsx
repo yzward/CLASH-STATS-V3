@@ -5,8 +5,8 @@ import { useEffect, useState } from 'react';
 import { useMe } from '@/components/AuthBar';
 import { RulesPicker, SignOffSetting } from '@/components/Scorer';
 import { PageHeader, Pill, SectionTitle } from '@/components/ui';
-import { Download, Play, RefreshCw, X } from 'lucide-react';
-import { download, finishesCsv, matchesCsv } from '@/lib/csv';
+import { Download, FileSpreadsheet, Play, RefreshCw, X } from 'lucide-react';
+import { fromDevice, saveFile, workbook } from '@/lib/workbook';
 import { tally, type MatchRules } from '@/lib/scoring';
 import { allMatches, getKnownNames, refreshKnownNames, getDeviceRules, getRefName, onStoreChange, putMatch, removeMatch, saveDeviceRules, setRefName, type LocalMatch } from '@/lib/store';
 
@@ -80,11 +80,8 @@ export default function Offline() {
       <section className="space-y-2">
         <SectionTitle count={list.length} right={me?.canExport &&
           <div className="flex gap-2">
-            <button disabled={!list.length} onClick={() => download(`clash-matches-${stamp}.csv`, matchesCsv(list))} className="btn btn-ghost !px-3 !py-1.5">
-              <Download size={14} /> Matches
-            </button>
-            <button disabled={!list.length} onClick={() => download(`clash-finishes-${stamp}.csv`, finishesCsv(list))} className="btn btn-ghost !px-3 !py-1.5">
-              <Download size={14} /> Finishes
+            <button disabled={!list.length} onClick={() => saveFile(`clash-results-${stamp}.xlsx`, workbook(list.map(fromDevice)))} className="btn btn-ghost !px-3 !py-1.5">
+              <FileSpreadsheet size={14} /> Excel
             </button>
           </div>
         }>On this device</SectionTitle>

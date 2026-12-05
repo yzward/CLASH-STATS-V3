@@ -98,7 +98,7 @@ export default function Home() {
         <div className="flex-1">
           <h2 className="text-lg font-black italic">{me?.canSync ? 'Sync & export' : 'Export'}</h2>
           <p className="text-xs text-muted">
-            {me?.canSync ? 'Match device scores to the event and save stats, or download CSV.' : 'Download your scores as CSV to send to an organiser.'}
+            {me?.canSync ? 'Match device scores to the event for approval, or download the Excel sheet.' : 'Download your scores as an Excel sheet to send to an organiser.'}
           </p>
         </div>
         {pending > 0 ? <Pill tone="warn">{pending} {me?.canSync ? 'to sync' : 'to export'}</Pill> : <ChevronRight className="text-muted" />}

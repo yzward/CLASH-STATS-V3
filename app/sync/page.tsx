@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
 import { postJson } from '@/lib/client';
 import { PageHeader, Pill, SectionTitle } from '@/components/ui';
-import { Download, Sparkles } from 'lucide-react';
+import { Download, FileSpreadsheet, Sparkles } from 'lucide-react';
+import { fromDevice, saveFile, workbook } from '@/lib/workbook';
 import { download, finishesCsv, matchesCsv } from '@/lib/csv';
 import { tally, scoresCsv } from '@/lib/scoring';
 import { allMatches, putMatch, type LocalMatch } from '@/lib/store';
@@ -124,6 +125,8 @@ export default function Sync() {
         subtitle="Match what was scored on this device to the event, check it, then save the stats." />
 
       {me?.canExport && <div className="flex flex-wrap gap-2">
+        <button disabled={!list.length} onClick={() => saveFile(`clash-results-${stamp}.xlsx`, workbook(list.map(fromDevice)))}
+          className="btn btn-primary"><FileSpreadsheet size={14} /> Excel workbook</button>
         <button disabled={!list.length} onClick={() => download(`clash-matches-${stamp}.csv`, matchesCsv(list))}
           className="btn btn-ghost"><Download size={14} /> Matches CSV</button>
         <button disabled={!list.length} onClick={() => download(`clash-finishes-${stamp}.csv`, finishesCsv(list))}
