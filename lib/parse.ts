@@ -17,8 +17,7 @@ export function parseEvents(v: unknown): ScoreEvent[] {
   return v.map((e) => {
     const x = e as Record<string, unknown>;
     if ((x.player !== 1 && x.player !== 2) || !TYPES.includes(x.type as PointType)) throw new HttpError(400, 'Bad point');
-    const reason = typeof x.reason === 'string' && x.reason.trim() ? x.reason.trim().slice(0, 40) : undefined;
-    return { player: x.player, type: x.type as PointType, at: Number(x.at) || Date.now(), ...(reason && { reason }) };
+    return { player: x.player, type: x.type as PointType, at: Number(x.at) || Date.now() };
   });
 }
 

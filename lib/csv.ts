@@ -37,12 +37,11 @@ export function matchesCsv(list: LocalMatch[]) {
 
 export function finishesCsv(list: LocalMatch[]) {
   return rows([
-    ['match', 'set', 'time', 'player', 'player_name', 'finish', 'points_to', 'reason'],
+    ['match', 'set', 'time', 'player', 'player_name', 'finish', 'points_to'],
     ...list.flatMap((m) =>
       withSets(m.events, m.rules).map((e) => [
         m.localId, e.set, new Date(e.at).toISOString(), e.player, e.player === 1 ? m.p1Name : m.p2Name, SHORT[e.type],
         e.type === 'Penalty' ? (e.player === 1 ? m.p2Name : m.p1Name) : e.type === 'Warning' ? '' : e.player === 1 ? m.p1Name : m.p2Name,
-        e.reason ?? '',
       ]),
     ),
   ]);

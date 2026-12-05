@@ -1,7 +1,7 @@
 'use client';
 import { ArrowLeftRight, Redo2, Undo2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
-import { FOUL_REASONS, POINTS, SHORT, scoresCsv, tally, type PointType, type Tally } from '@/lib/scoring';
+import { useMemo } from 'react';
+import { POINTS, SHORT, scoresCsv, tally, type PointType, type Tally } from '@/lib/scoring';
 import type { LocalMatch } from '@/lib/store';
 
 const FINISHES: { type: PointType; name: string }[] = [
@@ -42,17 +42,16 @@ export function Scorer({
   header: React.ReactNode;
   finishPanel: (t: Tally, csv: string) => React.ReactNode;
 }) {
-  const [foul, setFoul] = useState<{ player: 1 | 2; type: 'Warning' | 'Penalty' } | null>(null);
   const t = useMemo(() => tally(m.events, m.rules), [m.events, m.rules]);
   const names = { 1: m.p1Name, 2: m.p2Name } as const;
   const sides: [1 | 2, 1 | 2] = m.swapped ? [2, 1] : [1, 2];
   const started = m.events.length > 0;
   const setNo = Math.min(t.setScores.length + 1, m.rules.setsToWin * 2 - 1);
 
-  function record(player: 1 | 2, type: PointType, reason?: string) {
+  function record(player: 1 | 2, type: PointType) {
     if (t.finished) return;
     navigator.vibrate?.(15);
-    onChange({ ...m, events: [...m.events, { player, type, at: Date.now(), ...(reason && { reason }) }], redo: [] });
+    onChange({ ...m, events: [...m.events, { player, type, at: Date.now() }], redo: [] });
   }
   const undo = () =>
     m.events.length &&
@@ -157,14 +156,14 @@ export function Scorer({
               <div className="relative mt-2 grid grid-cols-2 gap-2">
                 <button
                   disabled={t.finished}
-                  onClick={() => setFoul({ player: p, type: 'Warning' })}
+                  onClick={() => record(p, 'Warning')}
                   className="rounded-xl border-2 border-amber-500/30 bg-amber-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-amber-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
                 >
                   Warning
                 </button>
                 <button
                   disabled={t.finished}
-                  onClick={() => setFoul({ player: p, type: 'Penalty' })}
+                  onClick={() => record(p, 'Penalty')}
                   className="rounded-xl border-2 border-orange-500/30 bg-orange-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-orange-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
                 >
                   Penalty <span className="opacity-70">+1 opp</span>
@@ -216,29 +215,6 @@ export function Scorer({
             ))}
           </div>
         </footer>
-      )}
-      {foul && (
-        <div className="fixed inset-0 z-20 flex items-end justify-center bg-black/70 p-3 backdrop-blur-sm sm:items-center" onClick={() => setFoul(null)}>
-          <div className="card w-full max-w-md p-4" onClick={(e) => e.stopPropagation()}>
-            <p className="label">{foul.type === 'Penalty' ? 'Penalty · +1 to opponent' : 'Warning'}</p>
-            <p className="mb-3 font-display text-2xl font-black italic">{names[foul.player]}</p>
-            <div className="grid grid-cols-2 gap-2">
-              {FOUL_REASONS.map((r) => (
-                <button
-                  key={r}
-                  onClick={() => { record(foul.player, foul.type, r); setFoul(null); }}
-                  className={`btn py-4 ${foul.type === 'Penalty' ? 'border-2 border-orange-500/30 bg-orange-500/10 text-orange-400' : 'border-2 border-amber-500/30 bg-amber-500/10 text-amber-400'}`}
-                >
-                  {r}
-                </button>
-              ))}
-              <button onClick={() => { record(foul.player, foul.type); setFoul(null); }} className="btn btn-ghost py-4">
-                No reason
-              </button>
-            </div>
-            <button onClick={() => setFoul(null)} className="btn mt-2 w-full text-muted">Cancel</button>
-          </div>
-        </div>
       )}
     </main>
   );
