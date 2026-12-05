@@ -23,6 +23,8 @@ export interface LocalMatch {
   /** Stats written to CSP. */
   statsSaved: boolean;
   note?: string;
+  /** Automatic resend attempts for an online result that failed to send. */
+  tries?: number;
 }
 
 const KEY = 'clash-ref:log';

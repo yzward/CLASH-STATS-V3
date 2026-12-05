@@ -1,6 +1,6 @@
 'use client';
 import { ArrowLeftRight, Redo2, Undo2 } from 'lucide-react';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { POINTS, SHORT, scoresCsv, tally, type PointType, type Tally } from '@/lib/scoring';
 import type { LocalMatch } from '@/lib/store';
 
@@ -46,6 +46,30 @@ export function Scorer({
   const names = { 1: m.p1Name, 2: m.p2Name } as const;
   const sides: [1 | 2, 1 | 2] = m.swapped ? [2, 1] : [1, 2];
   const started = m.events.length > 0;
+  const inProgress = started && !t.finished;
+
+  // Keep the screen on while a match is open (refs put the phone down between launches).
+  useEffect(() => {
+    let lock: WakeLockSentinel | null = null;
+    const grab = () => {
+      if (document.visibilityState === 'visible') navigator.wakeLock?.request('screen').then((l) => (lock = l)).catch(() => {});
+    };
+    grab();
+    document.addEventListener('visibilitychange', grab);
+    return () => {
+      document.removeEventListener('visibilitychange', grab);
+      lock?.release().catch(() => {});
+    };
+  }, []);
+
+  // Lets the header's back link ask before leaving a half-scored match.
+  useEffect(() => {
+    document.body.dataset.scoring = inProgress ? '1' : '';
+    return () => {
+      document.body.dataset.scoring = '';
+    };
+  }, [inProgress]);
+
   const setNo = Math.min(t.setScores.length + 1, m.rules.setsToWin * 2 - 1);
 
   function record(player: 1 | 2, type: PointType) {
@@ -233,7 +257,15 @@ export function RulesPicker({
 export function ScorerHeader({ back, backLabel, info, right }: { back: string; backLabel: string; info: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="flex shrink-0 items-center gap-3 px-4 py-3 compact:gap-2 compact:px-3 compact:py-2">
-      <a href={back} className="label shrink-0 hover:text-white">← {backLabel}</a>
+      <a
+        href={back}
+        onClick={(e) => {
+          if (document.body.dataset.scoring === '1' && !confirm('Leave this match? The score so far stays saved on this device.')) e.preventDefault();
+        }}
+        className="label shrink-0 hover:text-white"
+      >
+        ← {backLabel}
+      </a>
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">{info}</div>
       {right && <div className="ml-auto shrink-0 max-md:hidden">{right}</div>}
     </div>
