@@ -95,14 +95,14 @@ export default function Sync() {
         eventKey: proposal.event?.key,
         items: ready.map((i) => {
           const m = byId.get(i.localId)!;
-          return { ...i, events: m.events, rules: m.rules, startedAt: m.startedAt };
+          return { ...i, events: m.events, rules: m.rules, startedAt: m.startedAt, signOff: m.signOff };
         }),
       });
       for (const r of results) {
         const m = byId.get(r.localId);
         if (!m) continue;
         putMatch(r.ok
-          ? { ...m, statsSaved: true, pushed: m.pushed || Boolean(r.pushed), note: undefined, eventKey: m.eventKey ?? proposal.event?.key, eventName: m.eventName ?? proposal.event?.name }
+          ? { ...m, statsSaved: true, pushed: m.pushed || Boolean(r.pushed), note: r.status === 'held' ? 'Waiting for organiser approval' : undefined, eventKey: m.eventKey ?? proposal.event?.key, eventName: m.eventName ?? proposal.event?.name }
           : { ...m, note: r.error });
       }
       setDone(results);
@@ -123,12 +123,12 @@ export default function Sync() {
       <PageHeader back="/" backLabel="Home" title="Sync & export" right={<AuthBar me={me} />}
         subtitle="Match what was scored on this device to the event, check it, then save the stats." />
 
-      <div className="flex flex-wrap gap-2">
+      {me?.canExport && <div className="flex flex-wrap gap-2">
         <button disabled={!list.length} onClick={() => download(`clash-matches-${stamp}.csv`, matchesCsv(list))}
           className="btn btn-ghost"><Download size={14} /> Matches CSV</button>
         <button disabled={!list.length} onClick={() => download(`clash-finishes-${stamp}.csv`, finishesCsv(list))}
           className="btn btn-ghost"><Download size={14} /> Finishes CSV</button>
-      </div>
+      </div>}
 
       {done && (
         <div className="card space-y-1 border-emerald-500/30 p-4 text-sm">
@@ -147,7 +147,7 @@ export default function Sync() {
         <p className="card p-5 text-sm text-muted">
           {me.ref?.pass
             ? 'Temp and remote refs can\'t sync. Hand this device to an organiser, or export the CSV above and send it to them.'
-            : 'Syncing saves official stats, so it needs a signed-in ref or organiser. Exports work without signing in.'}
+            : me.canExport ? 'Syncing saves official stats, so it needs a ref or organiser role.' : 'Syncing and exporting are for refs and organisers. Ask ops if you need export access.'}
         </p>
       ) : me?.cached ? (
         <p className="card p-5 text-sm text-muted">You&apos;re offline. Your scores are safe on this device. Sync when you&apos;re back on wifi.</p>

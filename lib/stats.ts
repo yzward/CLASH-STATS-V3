@@ -15,9 +15,13 @@ export interface StatsInput {
   events: ScoreEvent[];
   playedAt: string;
   reportedToSource: boolean;
+  /** Set to hold the stats for an organiser to accept (saved as status 'logged', which CSP stats ignore). */
+  hold?: string | null;
 }
 
-export type StatsResult = { status: 'saved' | 'already_saved'; matchId: string };
+export type StatsResult = { status: 'saved' | 'held' | 'already_saved'; matchId: string };
+
+export const HELD_NOTE = 'Clash Ref · awaiting approval';
 
 /** CSP tournaments row linked to this Challonge event / engine bracket, if any. */
 async function tournamentFor(ev: EventData | null): Promise<string | null> {
@@ -70,7 +74,7 @@ export async function saveStats(input: StatsInput): Promise<StatsResult> {
   const t = r.tally;
   const row = {
     tournament_id: tournamentId,
-    status: 'submitted',
+    status: input.hold ? 'logged' : 'submitted',
     ref_id: input.refPlayerId,
     stage: match?.stage ?? null,
     winner_id: winnerId,
@@ -82,7 +86,8 @@ export async function saveStats(input: StatsInput): Promise<StatsResult> {
     current_set: t.setScores.length,
     point_cap: input.rules.pointCap,
     sets_to_win: input.rules.setsToWin,
-    notes: 'Clash Ref',
+    // was:<status> lets a decline put a row CSP created back how it was; rows without it were created here.
+    notes: input.hold ? `${HELD_NOTE} · ${input.hold}${existing ? ` · was:${existing.status ?? 'pending'}` : ''}` : 'Clash Ref',
     ...(ev?.source === 'challonge' && match
       ? {
           challonge_match_id: match.id,
@@ -131,7 +136,7 @@ export async function saveStats(input: StatsInput): Promise<StatsResult> {
     const fe = await db.from('finish_events').insert(finishes);
     if (fe.error) throw new HttpError(500, fe.error.message);
   }
-  return { status: 'saved', matchId };
+  return { status: input.hold ? 'held' : 'saved', matchId };
 }
 
 /** Names → CSP player ids for one event: engine gives them directly; Challonge goes via the linked tournament's entrants. */

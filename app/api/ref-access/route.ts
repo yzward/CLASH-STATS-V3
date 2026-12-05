@@ -7,22 +7,25 @@ export const dynamic = 'force-dynamic';
 
 /**
  * Temp / remote ref access, as in the original V3: type your name, an organiser approves it.
- * Uses CSP's existing temp_ref_requests table. A name that matches a CSP player is a remote ref
- * (linked to that player); anything else is a temp ref.
+ * Uses CSP's existing temp_ref_requests table. Remote ref = existing CSP player by username
+ * (linked_player_id); temp ref = name only.
  */
 export async function POST(req: Request) {
   try {
-    const { name: raw } = (await req.json()) as { name?: string };
-    const name = String(raw ?? '').trim().replace(/\s+/g, ' ');
-    if (name.length < 2 || name.length > 40) throw new HttpError(400, 'Enter your name (2 to 40 characters)');
+    const body = (await req.json()) as { name?: string; remote?: boolean };
+    const name = String(body.name ?? '').trim().replace(/\s+/g, ' ');
+    if (name.length < 2 || name.length > 40) throw new HttpError(400, body.remote ? 'Enter your CSP username' : 'Enter your name (2 to 40 characters)');
     const db = adminClient();
-    const { data: players } = await db
-      .from('players')
-      .select('id, display_name')
-      .ilike('display_name', name.replace(/[%_\\]/g, '\\$&'))
-      .is('deleted_at', null)
-      .limit(2);
-    const linked = players?.length === 1 ? players[0] : null;
+    // Remote ref: an existing CSP player logging in on the day by username, without their password/Discord.
+    let linked: { id: string; display_name: string } | null = null;
+    if (body.remote) {
+      const like = name.replace(/^@/, '').replace(/[%_\\]/g, '\\$&');
+      const { data: byUser } = await db.from('players').select('id, display_name').ilike('username', like).is('deleted_at', null).limit(2);
+      const { data: byName } = byUser?.length ? { data: [] } : await db.from('players').select('id, display_name').ilike('display_name', like).is('deleted_at', null).limit(2);
+      const found = byUser?.length ? byUser : byName ?? [];
+      if (found.length !== 1) throw new HttpError(400, found.length ? 'More than one player has that name. Use your username.' : 'No CSP player with that username. Ask for temp ref access instead.');
+      linked = found[0];
+    }
     const { data, error } = await db
       .from('temp_ref_requests')
       .insert({ name: linked?.display_name ?? name, is_remote: !!linked, linked_player_id: linked?.id ?? null, status: 'pending' })

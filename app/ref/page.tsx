@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { PageHeader } from '@/components/ui';
-import { getKnownNames, getRefName, refreshKnownNames } from '@/lib/store';
+
 
 type Status = { status: 'pending' | 'approved' | 'denied' | 'expired' | null; name?: string; remote?: boolean };
 
@@ -18,17 +18,14 @@ function RefAccess() {
   const safeNext = next.startsWith('/') && !next.startsWith('//') ? next : '/';
   const [s, setS] = useState<Status | null>(null);
   const [name, setName] = useState('');
-  const [names, setNames] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const [remote, setRemote] = useState(true);
   const [err, setErr] = useState('');
 
   const load = () => fetch('/api/ref-access', { cache: 'no-store' }).then((r) => r.json()).then(setS).catch(() => {});
 
   useEffect(() => {
     load();
-    setName(getRefName());
-    setNames(getKnownNames());
-    refreshKnownNames().then(() => setNames(getKnownNames()));
   }, []);
 
   // Wait for the organiser.
@@ -42,7 +39,7 @@ function RefAccess() {
     e.preventDefault();
     setBusy(true);
     setErr('');
-    const r = await fetch('/api/ref-access', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name }) });
+    const r = await fetch('/api/ref-access', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, remote }) });
     const j = await r.json();
     setBusy(false);
     if (!r.ok) return setErr(j.error ?? 'Something went wrong');
@@ -92,15 +89,23 @@ function RefAccess() {
           <div className="flex items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/15 text-accent"><UserCheck size={20} /></span>
             <div>
-              <h2 className="text-lg font-black italic">Temp or remote ref</h2>
-              <p className="text-xs text-muted">Use your player name if you have one. You&apos;ll show as a remote ref linked to your profile.</p>
+              <h2 className="text-lg font-black italic">Ref for the day</h2>
+              <p className="text-xs text-muted">Pick one, then an organiser accepts you.</p>
             </div>
           </div>
+          <div className="grid grid-cols-2 gap-2">
+            {([[true, 'Remote ref', 'I have a CSP account'], [false, 'Temp ref', 'No account']] as const).map(([v, t, d]) => (
+              <button key={t} type="button" onClick={() => { setRemote(v); setErr(''); }}
+                className={`rounded-xl border p-3 text-left transition ${remote === v ? 'border-primary bg-primary/10' : 'border-border bg-raised hover:border-primary/40'}`}>
+                <span className="block text-sm font-black italic">{t}</span>
+                <span className="block text-[11px] text-muted">{d}</span>
+              </button>
+            ))}
+          </div>
           <form onSubmit={request} className="space-y-2">
-            <datalist id="known-players">{names.map((n) => <option key={n} value={n} />)}</datalist>
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Your name" required minLength={2} maxLength={40}
-              list="known-players" autoComplete="off" className="field" />
-            <button disabled={busy} className="btn btn-primary w-full py-3.5">{busy ? 'Sending…' : 'Request access'}</button>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={remote ? 'Your CSP username' : 'Your name'} required minLength={2} maxLength={40}
+              autoComplete="off" autoCapitalize="none" className="field" />
+            <button disabled={busy} className="btn btn-primary w-full py-3.5">{busy ? 'Sending…' : `Request ${remote ? 'remote' : 'temp'} ref access`}</button>
             {err && <p className="text-sm text-red-300">{err}</p>}
           </form>
         </section>

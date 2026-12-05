@@ -1,6 +1,6 @@
 import { refTag, requireSyncer } from '@/lib/auth';
 import { HttpError, errorResponse } from '@/lib/http';
-import { parseEvents, parseRules } from '@/lib/parse';
+import { holdReason, parseEvents, parseRules } from '@/lib/parse';
 import { getEvent, report } from '@/lib/providers';
 import { reportFor } from '@/lib/scoring';
 import { saveStats } from '@/lib/stats';
@@ -18,6 +18,7 @@ interface Item {
   events: unknown;
   rules: unknown;
   startedAt: string;
+  signOff?: unknown;
 }
 
 export async function POST(req: Request) {
@@ -48,6 +49,8 @@ export async function POST(req: Request) {
         const stats = await saveStats({
           ev, match, p1PlayerId: p1, p2PlayerId: p2, refPlayerId: ref.playerId, rules, events,
           playedAt: it.startedAt, reportedToSource: pushed || match?.state === 'complete',
+          // Synced results wait for an organiser unless an organiser is the one syncing.
+          hold: holdReason(it.signOff) ?? (ref.perms.approve && !ref.passId ? null : `synced by ${ref.name}`),
         });
         results.push({ localId: it.localId, ok: true, pushed, ...stats });
         // Results change the bracket (next round fills in), so refresh before the next item.

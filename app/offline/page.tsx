@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { useMe } from '@/components/AuthBar';
-import { RulesPicker } from '@/components/Scorer';
+import { RulesPicker, SignOffSetting } from '@/components/Scorer';
 import { PageHeader, Pill, SectionTitle } from '@/components/ui';
 import { Download, Play, RefreshCw, X } from 'lucide-react';
 import { download, finishesCsv, matchesCsv } from '@/lib/csv';
@@ -73,11 +73,12 @@ export default function Offline() {
         <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Table / round (optional)"
           className="field" />
         {rules && <RulesPicker value={rules} onChange={(r) => { setRules(r); saveDeviceRules('offline', r); }} />}
+        <SignOffSetting />
         <button className="btn btn-primary w-full py-3.5"><Play size={16} /> Start match</button>
       </form>
 
       <section className="space-y-2">
-        <SectionTitle count={list.length} right={
+        <SectionTitle count={list.length} right={me?.canExport &&
           <div className="flex gap-2">
             <button disabled={!list.length} onClick={() => download(`clash-matches-${stamp}.csv`, matchesCsv(list))} className="btn btn-ghost !px-3 !py-1.5">
               <Download size={14} /> Matches
@@ -120,7 +121,11 @@ export default function Offline() {
         })}
       </section>
 
-      {list.length > 0 && <Link href="/sync" className="btn btn-ghost w-full py-3.5">{me?.canSync ? <><RefreshCw size={16} /> Sync to an event</> : <><Download size={16} /> Export CSV</>}</Link>}
+      {list.length > 0 && (me?.canSync || me?.canExport ? (
+        <Link href="/sync" className="btn btn-ghost w-full py-3.5">{me?.canSync ? <><RefreshCw size={16} /> Sync to an event</> : <><Download size={16} /> Export CSV</>}</Link>
+      ) : (
+        <p className="card p-4 text-center text-sm text-muted">Scores stay saved on this device. A ref or organiser can sign in here later to sync or export them.</p>
+      ))}
     </main>
   );
 }

@@ -10,6 +10,7 @@ export interface Me {
   canApprove?: boolean;
   /** Can bulk-sync device scores to an event (full ref roles, not day passes). */
   canSync?: boolean;
+  canExport?: boolean;
   /** True when this came from the device cache because the server couldn't be reached. */
   cached?: boolean;
 }

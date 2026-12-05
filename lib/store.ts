@@ -25,7 +25,18 @@ export interface LocalMatch {
   note?: string;
   /** Automatic resend attempts for an online result that failed to send. */
   tries?: number;
+  /** Player sign-off on the result, when the device has it turned on. */
+  signOff?: SignOff;
 }
+
+/** off: ref submits. players: both players accept on the device first. admin: stats wait for an organiser to accept. */
+export type SignOffMode = 'off' | 'players' | 'admin';
+export interface SignOff { mode: SignOffMode; p1?: boolean; p2?: boolean }
+
+const SIGNOFF_KEY = 'clash-ref:signoff';
+export const getSignOffMode = (): SignOffMode =>
+  (typeof window !== 'undefined' && (localStorage.getItem(SIGNOFF_KEY) as SignOffMode)) || 'off';
+export const setSignOffMode = (m: SignOffMode) => localStorage.setItem(SIGNOFF_KEY, m);
 
 const KEY = 'clash-ref:log';
 const listeners = new Set<() => void>();

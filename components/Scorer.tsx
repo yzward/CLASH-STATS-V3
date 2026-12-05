@@ -1,8 +1,8 @@
 'use client';
-import { ArrowLeftRight, Redo2, Undo2 } from 'lucide-react';
-import { useEffect, useMemo } from 'react';
+import { ArrowLeftRight, Check, Redo2, Undo2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { POINTS, SHORT, scoresCsv, tally, type PointType, type Tally } from '@/lib/scoring';
-import type { LocalMatch } from '@/lib/store';
+import { getSignOffMode, setSignOffMode, type LocalMatch, type SignOffMode } from '@/lib/store';
 
 const FINISHES: { type: PointType; name: string }[] = [
   { type: 'Xtreme', name: 'Xtreme' },
@@ -70,6 +70,14 @@ export function Scorer({
     };
   }, [inProgress]);
 
+  // Snapshot this device's sign-off setting when the match finishes.
+  useEffect(() => {
+    if (t.finished && !m.signOff) onChange({ ...m, signOff: { mode: getSignOffMode() } });
+  }, [t.finished]); // eslint-disable-line react-hooks/exhaustive-deps
+  const so = m.signOff;
+  const needsPlayers = so?.mode === 'players' && (so.p1 === undefined || so.p2 === undefined);
+  const disputed = so?.p1 === false || so?.p2 === false;
+
   const setNo = Math.min(t.setScores.length + 1, m.rules.setsToWin * 2 - 1);
 
   function record(player: 1 | 2, type: PointType) {
@@ -79,7 +87,7 @@ export function Scorer({
   }
   const undo = () =>
     m.events.length &&
-    onChange({ ...m, events: m.events.slice(0, -1), redo: [m.events[m.events.length - 1], ...m.redo], finishedAt: null });
+    onChange({ ...m, events: m.events.slice(0, -1), redo: [m.events[m.events.length - 1], ...m.redo], finishedAt: null, signOff: undefined });
   const redo = () => m.redo.length && onChange({ ...m, events: [...m.events, m.redo[0]], redo: m.redo.slice(1) });
 
   return (
@@ -188,7 +196,37 @@ export function Scorer({
             <button onClick={undo} className="btn btn-ghost py-4 compact:py-3">
               <Undo2 size={16} /> Undo last
             </button>
-            {finishPanel(t, scoresCsv(t, m.rules).csv)}
+            {needsPlayers ? (
+              <div className="w-full space-y-2 rounded-xl border border-yellow-500/30 bg-yellow-500/[0.06] p-3">
+                <p className="text-sm font-black italic">Do you accept this result?</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {sides.map((p) => {
+                    const v = p === 1 ? so?.p1 : so?.p2;
+                    const set = (ok: boolean) => onChange({ ...m, signOff: { ...so!, [p === 1 ? 'p1' : 'p2']: ok } });
+                    return (
+                      <div key={p} className="flex items-center gap-2">
+                        <span className={`min-w-0 flex-1 truncate font-bold ${TONE[p].text}`}>{names[p]}</span>
+                        <button onClick={() => set(true)} className={`btn !px-4 !py-2.5 ${v === true ? 'bg-green-500 text-black' : 'btn-ghost'}`}><Check size={16} /> Yes</button>
+                        <button onClick={() => set(false)} className={`btn !px-4 !py-2.5 ${v === false ? 'bg-red-500 text-white' : 'btn-ghost'}`}><X size={16} /> No</button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <>
+                {so?.mode === 'players' && (
+                  <p className={`w-full text-xs font-semibold ${disputed ? 'text-red-300' : 'text-green-300'}`}>
+                    {disputed
+                      ? `Disputed by ${[so.p1 === false && m.p1Name, so.p2 === false && m.p2Name].filter(Boolean).join(' and ')}. Undo to fix it, or submit and an organiser decides.`
+                      : 'Both players accepted.'}{' '}
+                    <button className="underline" onClick={() => onChange({ ...m, signOff: { mode: 'players' } })}>Ask again</button>
+                  </p>
+                )}
+                {so?.mode === 'admin' && <p className="w-full text-xs font-semibold text-yellow-300">An organiser accepts this result before it counts for stats.</p>}
+                {finishPanel(t, scoresCsv(t, m.rules).csv)}
+              </>
+            )}
           </div>
         </div>
       ) : (
@@ -270,4 +308,35 @@ export function ScorerHeader({ back, backLabel, info, right }: { back: string; b
       {right && <div className="ml-auto shrink-0 max-md:hidden">{right}</div>}
     </div>
   );
+}
+
+const SIGNOFF: { v: SignOffMode; label: string }[] = [
+  { v: 'off', label: 'Ref' },
+  { v: 'players', label: 'Players' },
+  { v: 'admin', label: 'Organiser' },
+];
+
+/** Who accepts a result on this device: the ref alone, both players on the device, or an organiser later. */
+export function SignOffPicker({ value, onChange }: { value: SignOffMode; onChange: (v: SignOffMode) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="label">Result accepted by</span>
+      <div className="inline-flex rounded-xl border border-border bg-card p-1">
+        {SIGNOFF.map((o) => (
+          <button type="button" key={o.v} onClick={() => onChange(o.v)}
+            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition ${o.v === value ? 'bg-primary text-white shadow shadow-primary/30' : 'text-muted hover:text-white'}`}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** SignOffPicker bound to this device's saved setting. */
+export function SignOffSetting() {
+  const [v, setV] = useState<SignOffMode | null>(null);
+  useEffect(() => setV(getSignOffMode()), []);
+  if (!v) return null;
+  return <SignOffPicker value={v} onChange={(x) => { setV(x); setSignOffMode(x); }} />;
 }

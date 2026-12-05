@@ -3,9 +3,10 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
-import { RulesPicker } from '@/components/Scorer';
+import { RulesPicker, SignOffSetting } from '@/components/Scorer';
 import { PageHeader, Pill, SectionTitle } from '@/components/ui';
 import { RefRequests } from '@/components/RefRequests';
+import { HeldResults } from '@/components/HeldResults';
 import { Search } from 'lucide-react';
 import { fetchEvent, matchAction } from '@/lib/client';
 import type { MatchRules } from '@/lib/scoring';
@@ -91,6 +92,18 @@ export default function Board() {
     }
   }
 
+  if (me && !me.allowed)
+    return (
+      <main className="mx-auto max-w-md space-y-5 p-5 pt-6">
+        <PageHeader back="/" backLabel="Home" title="Refs only" right={<AuthBar me={me} />} />
+        <p className="card p-5 text-sm text-muted">
+          Online brackets are for refs and organisers.{' '}
+          {me.ref ? `Your account (${me.ref.role}) can't score.` : 'Sign in with a ref account,'} or{' '}
+          <Link href={`/ref?next=${encodeURIComponent(`/e/${encodeURIComponent(raw)}`)}`} className="font-semibold text-accent">ask for temp or remote ref access</Link>.
+        </p>
+      </main>
+    );
+
   if (!ev)
     return (
       <main className="mx-auto max-w-md p-6">
@@ -122,7 +135,7 @@ export default function Board() {
         }
       />
 
-      {me?.canApprove && <RefRequests />}
+      {me?.canApprove && <><RefRequests /><HeldResults /></>}
 
       {rules && (
         <div className="card flex flex-wrap items-center gap-3 p-3">
@@ -134,6 +147,7 @@ export default function Board() {
               saveDeviceRules(ev.key, r);
             }}
           />
+          <SignOffSetting />
         </div>
       )}
 

@@ -27,5 +27,14 @@ export function parseMatchBody(body: unknown) {
     events: parseEvents(b.events),
     rules: parseRules(b.rules),
     startedAt: typeof b.startedAt === 'string' ? b.startedAt : null,
+    hold: holdReason(b.signOff),
   };
+}
+
+/** Why stats should wait for an organiser, from the device's sign-off record. Null = save straight away. */
+export function holdReason(v: unknown): string | null {
+  const s = (v ?? {}) as { mode?: string; p1?: unknown; p2?: unknown };
+  if (s.p1 === false || s.p2 === false) return `disputed by ${[s.p1 === false && 'P1', s.p2 === false && 'P2'].filter(Boolean).join(' and ')}`;
+  if (s.mode === 'admin') return 'organiser sign-off';
+  return null;
 }

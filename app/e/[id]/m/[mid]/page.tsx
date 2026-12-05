@@ -54,11 +54,11 @@ export default function OnlineScorer() {
     setBusy(true);
     setErr('');
     try {
-      const res = await submitMatch(key, mid, { events: m.events, rules: m.rules, startedAt: m.startedAt });
+      const res = await submitMatch(key, mid, { events: m.events, rules: m.rules, startedAt: m.startedAt, signOff: m.signOff });
       putMatch({
         ...m, finishedAt: new Date().toISOString(), pushed: true,
         statsSaved: res.stats.status !== 'needs_sync',
-        note: res.stats.status === 'needs_sync' ? res.stats.reason : undefined,
+        note: res.stats.status === 'needs_sync' ? res.stats.reason : res.stats.status === 'held' ? 'Waiting for organiser approval' : undefined,
       });
       router.push(board);
     } catch (e) {

@@ -20,11 +20,11 @@ export async function flushOutbox() {
     );
     for (const m of pending) {
       try {
-        const res = await submitMatch(m.eventKey!, m.matchId!, { events: m.events, rules: m.rules, startedAt: m.startedAt });
+        const res = await submitMatch(m.eventKey!, m.matchId!, { events: m.events, rules: m.rules, startedAt: m.startedAt, signOff: m.signOff });
         const cur = getMatch(m.localId) ?? m;
         putMatch({
           ...cur, pushed: true, statsSaved: res.stats.status !== 'needs_sync',
-          note: res.stats.status === 'needs_sync' ? res.stats.reason : undefined,
+          note: res.stats.status === 'needs_sync' ? res.stats.reason : res.stats.status === 'held' ? 'Waiting for organiser approval' : undefined,
         });
       } catch (e) {
         const cur = getMatch(m.localId) ?? m;

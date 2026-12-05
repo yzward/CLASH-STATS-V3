@@ -12,7 +12,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; mi
   try {
     const ref = await requireRef();
     const { id, mid } = await ctx.params;
-    const { events, rules, startedAt } = parseMatchBody(await req.json());
+    const { events, rules, startedAt, hold: signOffHold } = parseMatchBody(await req.json());
+    // Day-pass refs' stats always wait for an organiser.
+    const hold = signOffHold ?? (ref.passId && !ref.perms.approve ? `${ref.role.replace('_', ' ')} ${ref.name}` : null);
     const r = reportFor(events, rules); // the server works the score out itself from the point log
     if (!r) throw new HttpError(400, 'Match is not finished');
     const { ev, match } = await findMatch(id, decodeURIComponent(mid));
@@ -31,7 +33,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; mi
       if (p1 && p2) {
         stats = await saveStats({
           ev, match, p1PlayerId: p1, p2PlayerId: p2, refPlayerId: ref.playerId, rules, events,
-          playedAt: startedAt ?? new Date().toISOString(), reportedToSource: true,
+          playedAt: startedAt ?? new Date().toISOString(), reportedToSource: true, hold,
         });
       } else {
         stats = { status: 'needs_sync', reason: `Couldn't match ${!p1 ? match.p1!.name : match.p2!.name} to a CSP player` };

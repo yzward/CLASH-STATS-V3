@@ -1,7 +1,7 @@
 'use client';
 import type { EventData, EventMatch } from './types';
 import type { MatchRules, ScoreEvent } from './scoring';
-import { addKnownNames } from './store';
+import { addKnownNames, type SignOff } from './store';
 
 async function json<T>(res: Response): Promise<T> {
   const j = await res.json().catch(() => ({}));
@@ -27,10 +27,10 @@ export const matchAction = (key: string, mid: string, action: 'claim' | 'release
 export interface SubmitResult {
   ok: true;
   csv: string;
-  stats: { status: 'saved' | 'already_saved' | 'needs_sync'; matchId?: string; reason?: string };
+  stats: { status: 'saved' | 'held' | 'already_saved' | 'needs_sync'; matchId?: string; reason?: string };
 }
 
-export const submitMatch = (key: string, mid: string, body: { events: ScoreEvent[]; rules: MatchRules; startedAt: string }) =>
+export const submitMatch = (key: string, mid: string, body: { events: ScoreEvent[]; rules: MatchRules; startedAt: string; signOff?: SignOff }) =>
   fetch(`/api/t/${encodeURIComponent(key)}/m/${encodeURIComponent(mid)}/submit`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

@@ -6,7 +6,7 @@ Lightweight event-day scorer for Clash League refs and organisers. Installable P
 
 **Online** (`/e/<challonge link | e:<engine bracket id>>`)
 - Pulls matches from **Challonge** or the **Clash Engine**. Board shows in progress / ready / waiting / completed, refreshes every 15 s.
-- Refs sign in with **Discord or email** (Supabase, same accounts as CSP). Only `players.role` in `REF_ROLES` can score.
+- Refs sign in with **Discord or email** (Supabase, same accounts as CSP). What each person can do comes from their CSP roles (ops dashboard): `can_score_matches` scores online, `can_submit_matches` syncs, `can_manage_refs` or `can_complete_tournaments` approves temp refs and synced results, and `can_export_scores` lets a non-ref export.
 - *Ref this* marks the match underway on Challonge so two refs can't take it (the engine has no lock yet).
 - Submit pushes the result to the bracket, then saves stats into CSP's own tables (`matches`, `match_players`, `finish_events`), so CSP's stat triggers pick them up. If a player can't be matched to a CSP player, the result still goes to the bracket and the stats wait in the sync queue.
 
