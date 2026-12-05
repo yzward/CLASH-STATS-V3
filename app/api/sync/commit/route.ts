@@ -1,4 +1,4 @@
-import { requireRef } from '@/lib/auth';
+import { refTag, requireRef } from '@/lib/auth';
 import { HttpError, errorResponse } from '@/lib/http';
 import { parseEvents, parseRules } from '@/lib/parse';
 import { getEvent, report } from '@/lib/providers';
@@ -42,7 +42,7 @@ export async function POST(req: Request) {
         if (ev && match && it.pushResult && match.state === 'open') {
           const r = reportFor(events, rules);
           if (!r) throw new HttpError(400, 'Match is not finished');
-          await report(ev, match, r, `ref-${ref.playerId}`);
+          await report(ev, match, r, refTag(ref));
           pushed = true;
         }
         const stats = await saveStats({

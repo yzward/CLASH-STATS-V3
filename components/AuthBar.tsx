@@ -1,12 +1,16 @@
 'use client';
+import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { browserClient } from '@/lib/supabase/browser';
 
 export interface Me {
-  ref: { playerId: string; name: string; role: string } | null;
+  ref: { playerId: string | null; name: string; role: string; pass?: boolean } | null;
   allowed: boolean;
+  canApprove?: boolean;
 }
+
+const ROLE_LABEL: Record<string, string> = { temp_ref: 'temp ref', remote_ref: 'remote ref' };
 
 export function useMe() {
   const [me, setMe] = useState<Me | null>(null);
@@ -31,12 +35,13 @@ export function AuthBar({ me }: { me: Me | null }) {
     return (
       <div className="flex items-center gap-2 text-xs">
         <span className={`rounded-full border px-3 py-1 font-black uppercase tracking-widest text-[10px] ${me.allowed ? 'border-primary/30 bg-primary/10 text-accent' : 'border-border bg-card text-muted'}`}>
-          {me.ref.name} · {me.ref.role}
+          {me.ref.name} · {ROLE_LABEL[me.ref.role] ?? me.ref.role}
         </span>
         <button
           className="label hover:text-white"
           onClick={async () => {
-            await browserClient().auth.signOut();
+            if (me.ref?.pass) await fetch('/api/ref-access', { method: 'DELETE' });
+            else await browserClient().auth.signOut();
             location.reload();
           }}
         >
@@ -84,6 +89,7 @@ export function AuthBar({ me }: { me: Me | null }) {
         Sign in<span className="hidden sm:inline"> with Discord</span>
       </button>
       <button className="label whitespace-nowrap hover:text-white" onClick={() => setEmailMode(true)}>or email</button>
+      <Link href={`/ref?next=${encodeURIComponent(path)}`} className="label whitespace-nowrap hover:text-white">· temp ref</Link>
     </div>
   );
 }

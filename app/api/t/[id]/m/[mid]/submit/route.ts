@@ -1,4 +1,4 @@
-import { requireRef } from '@/lib/auth';
+import { refTag, requireRef } from '@/lib/auth';
 import { HttpError, errorResponse } from '@/lib/http';
 import { findMatch, report } from '@/lib/providers';
 import { parseMatchBody } from '@/lib/parse';
@@ -17,7 +17,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; mi
     if (!r) throw new HttpError(400, 'Match is not finished');
     const { ev, match } = await findMatch(id, decodeURIComponent(mid));
 
-    await report(ev, match, r, `ref-${ref.playerId}`);
+    await report(ev, match, r, refTag(ref));
 
     let stats: { status: string; matchId?: string; reason?: string };
     try {

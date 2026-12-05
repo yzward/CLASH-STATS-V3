@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
 import { RulesPicker } from '@/components/Scorer';
 import { PageHeader, Pill, SectionTitle } from '@/components/ui';
+import { RefRequests } from '@/components/RefRequests';
 import { Search } from 'lucide-react';
 import { fetchEvent, matchAction } from '@/lib/client';
 import type { MatchRules } from '@/lib/scoring';
@@ -121,6 +122,8 @@ export default function Board() {
         }
       />
 
+      {me?.canApprove && <RefRequests />}
+
       {rules && (
         <div className="card flex flex-wrap items-center gap-3 p-3">
           <span className="label">Match rules{ev.rules.pointCap ? ' · from bracket' : ' · this device'}</span>
@@ -188,7 +191,7 @@ export default function Board() {
 
       {me && !canWrite && (
         <p className="card p-4 text-sm text-muted">
-          {me.ref ? `View only: your account is "${me.ref.role}", not a ref.` : 'View only. Sign in with a ref account to score matches.'}{' '}
+          {me.ref ? `View only: your account is "${me.ref.role}", not a ref.` : <>View only. Sign in with a ref account, or <Link href={`/ref?next=${encodeURIComponent(`/e/${encodeURIComponent(ev.key)}`)}`} className="font-semibold text-accent">ask for temp ref access</Link>.</>}{' '}
           No wifi or no account? Use the <Link href="/offline" className="font-semibold text-accent">offline scorer</Link>.
         </p>
       )}

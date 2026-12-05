@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
 import { PageHeader, Pill } from '@/components/ui';
+import { RefRequests } from '@/components/RefRequests';
 import { allMatches } from '@/lib/store';
 
 const RECENT = 'clash-ref:recent';
@@ -39,6 +40,8 @@ export default function Home() {
         <h1 className="mt-1 font-display text-4xl font-black italic leading-none tracking-tight">Event day scorer</h1>
         <p className="mt-2 text-sm text-muted">For refs and organisers. Works with Challonge, the Clash Engine, or no wifi at all.</p>
       </div>
+
+      {me?.canApprove && <RefRequests />}
 
       <section className="card space-y-4 p-5">
         <div className="flex items-center gap-3">
