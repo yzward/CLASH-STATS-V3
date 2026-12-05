@@ -82,3 +82,34 @@ export function getDeviceRules(scope = 'default'): MatchRules {
 }
 export const saveDeviceRules = (scope: string, r: MatchRules) =>
   localStorage.setItem(`clash-ref:rules:${scope}`, JSON.stringify(r));
+
+/** Player names this device has seen: from the database (last sync), event boards and matches scored here. */
+const NAMES = 'clash-ref:players';
+export function getKnownNames(): string[] {
+  try {
+    const saved: string[] = JSON.parse(localStorage.getItem(NAMES) ?? '[]');
+    const local = allMatches().flatMap((m) => [m.p1Name, m.p2Name]);
+    return [...new Set([...saved, ...local].map((n) => n.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  } catch {
+    return [];
+  }
+}
+export function addKnownNames(names: (string | null | undefined)[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    const saved: string[] = JSON.parse(localStorage.getItem(NAMES) ?? '[]');
+    const next = [...new Set([...saved, ...names.map((n) => n?.trim()).filter((n): n is string => !!n && n !== 'TBD')])];
+    localStorage.setItem(NAMES, JSON.stringify(next.slice(-3000)));
+  } catch {}
+}
+/** Refresh the database list when online. Quiet on failure: the cached list still works offline. */
+export async function refreshKnownNames() {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  try {
+    const r = await fetch('/api/players');
+    if (!r.ok) return;
+    const { names } = (await r.json()) as { names: string[] };
+    addKnownNames(names);
+    localStorage.setItem(`${NAMES}:at`, new Date().toISOString());
+  } catch {}
+}

@@ -1,6 +1,7 @@
 'use client';
 import type { EventData, EventMatch } from './types';
 import type { MatchRules, ScoreEvent } from './scoring';
+import { addKnownNames } from './store';
 
 async function json<T>(res: Response): Promise<T> {
   const j = await res.json().catch(() => ({}));
@@ -9,7 +10,12 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 export const fetchEvent = (key: string) =>
-  fetch(`/api/t/${encodeURIComponent(key)}`, { cache: 'no-store' }).then((r) => json<EventData>(r));
+  fetch(`/api/t/${encodeURIComponent(key)}`, { cache: 'no-store' })
+    .then((r) => json<EventData>(r))
+    .then((ev) => {
+      addKnownNames(ev.matches.flatMap((m) => [m.p1?.name, m.p2?.name]));
+      return ev;
+    });
 
 export const matchAction = (key: string, mid: string, action: 'claim' | 'release' | 'reopen') =>
   fetch(`/api/t/${encodeURIComponent(key)}/m/${encodeURIComponent(mid)}`, {

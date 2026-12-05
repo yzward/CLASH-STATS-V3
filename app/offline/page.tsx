@@ -7,7 +7,7 @@ import { PageHeader, Pill, SectionTitle } from '@/components/ui';
 import { Download, Play, RefreshCw, X } from 'lucide-react';
 import { download, finishesCsv, matchesCsv } from '@/lib/csv';
 import { tally, type MatchRules } from '@/lib/scoring';
-import { allMatches, getDeviceRules, getRefName, onStoreChange, putMatch, removeMatch, saveDeviceRules, setRefName, type LocalMatch } from '@/lib/store';
+import { allMatches, getKnownNames, refreshKnownNames, getDeviceRules, getRefName, onStoreChange, putMatch, removeMatch, saveDeviceRules, setRefName, type LocalMatch } from '@/lib/store';
 
 export default function Offline() {
   const router = useRouter();
@@ -18,12 +18,15 @@ export default function Offline() {
   const [label, setLabel] = useState('');
   const [rules, setRules] = useState<MatchRules | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
+  const [names, setNames] = useState<string[]>([]);
 
   useEffect(() => {
     const load = () => setList(allMatches());
     load();
     setRef(getRefName());
     setRules(getDeviceRules('offline'));
+    setNames(getKnownNames());
+    refreshKnownNames().then(() => setNames(getKnownNames()));
     return onStoreChange(load);
   }, []);
 
@@ -54,9 +57,10 @@ export default function Offline() {
         <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Your name (ref)" required
           className="field" />
         <div className="grid grid-cols-2 gap-2">
-          <input value={p1} onChange={(e) => setP1(e.target.value)} placeholder="Player 1" required
+          <datalist id="known-players">{names.map((n) => <option key={n} value={n} />)}</datalist>
+          <input value={p1} onChange={(e) => setP1(e.target.value)} placeholder="Player 1" required list="known-players" autoComplete="off"
             className="field !border-primary/40" />
-          <input value={p2} onChange={(e) => setP2(e.target.value)} placeholder="Player 2" required
+          <input value={p2} onChange={(e) => setP2(e.target.value)} placeholder="Player 2" required list="known-players" autoComplete="off"
             className="field !border-p2/40" />
         </div>
         <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Table / round (optional)"

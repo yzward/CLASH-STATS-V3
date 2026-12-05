@@ -1,6 +1,6 @@
 'use client';
-import { ArrowLeftRight, Redo2, Undo2 } from 'lucide-react';
-import { useMemo } from 'react';
+import { ArrowLeftRight, FlipVertical2, Redo2, Undo2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { POINTS, SHORT, scoresCsv, tally, type PointType, type Tally } from '@/lib/scoring';
 import type { LocalMatch } from '@/lib/store';
 
@@ -42,6 +42,13 @@ export function Scorer({
   header: React.ReactNode;
   finishPanel: (t: Tally, csv: string) => React.ReactNode;
 }) {
+  // Head to head: on an upright phone lying flat between the players, the top card faces the far player.
+  const [h2h, setH2h] = useState(true);
+  useEffect(() => setH2h(localStorage.getItem('clash-ref:h2h') !== 'off'), []);
+  const toggleH2h = () => {
+    localStorage.setItem('clash-ref:h2h', h2h ? 'off' : 'on');
+    setH2h(!h2h);
+  };
   const t = useMemo(() => tally(m.events, m.rules), [m.events, m.rules]);
   const names = { 1: m.p1Name, 2: m.p2Name } as const;
   const sides: [1 | 2, 1 | 2] = m.swapped ? [2, 1] : [1, 2];
@@ -62,8 +69,8 @@ export function Scorer({
     <main className="flex h-dvh flex-col overflow-hidden select-none">
       {header}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 gap-2 px-2 pb-2 md:grid-cols-2 md:grid-rows-1 md:gap-3 md:px-3 md:pb-3 short:grid-cols-2 short:grid-rows-1">
-        {sides.map((p) => {
+      <div className="relative grid min-h-0 flex-1 grid-cols-1 grid-rows-2 gap-2 px-2 pb-2 md:grid-cols-2 md:grid-rows-1 md:gap-3 md:px-3 md:pb-3 short:grid-cols-2 short:grid-rows-1">
+        {sides.map((p, idx) => {
           const tone = TONE[p];
           const score = p === 1 ? t.s1 : t.s2;
           const sets = p === 1 ? t.sets1 : t.sets2;
@@ -73,7 +80,7 @@ export function Scorer({
           return (
             <section
               key={p}
-              className={`relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card bg-gradient-to-b ${tone.tint} to-transparent p-4 compact:rounded-2xl compact:p-2.5 transition ${
+              className={`relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card bg-gradient-to-b ${tone.tint} to-transparent p-4 compact:rounded-2xl compact:p-2.5 transition ${h2h && idx === 0 ? 'upright:rotate-180' : ''} ${idx === 1 ? 'md:[direction:rtl] short:[direction:rtl]' : ''} ${
                 won ? `ring-4 ${tone.ring}` : ''
               }`}
             >
@@ -83,14 +90,14 @@ export function Scorer({
               </span>
 
               <div className="relative flex items-center justify-between gap-3">
-                <div className="min-w-0 rounded-xl border border-border bg-black/60 px-3 py-2 backdrop-blur compact:py-1.5">
+                <div className="min-w-0 rounded-xl border border-border bg-black/60 [direction:ltr] px-3 py-2 backdrop-blur compact:py-1.5">
                   <p className="label !text-[9px]">{p === 1 ? 'Player 1' : 'Player 2'}</p>
                   <p className="truncate text-base font-black uppercase tracking-tight sm:text-lg">{names[p]}</p>
                 </div>
                 <div className="flex shrink-0 flex-col gap-1 sm:flex-row" title={`${warns} warning(s), ${pens} penalty(s)`}>
                   {([['WRN', warns, 'border-amber-500/40 text-amber-400', 'bg-amber-500/15'], ['PEN', pens, 'border-orange-500/40 text-orange-400', 'bg-orange-500/15']] as const).map(
                     ([k, n, c, bg]) => (
-                      <span key={k} className={`rounded-md border px-1.5 py-0.5 text-[10px] font-black tracking-widest tabular-nums ${c} ${n ? bg : 'opacity-35'}`}>
+                      <span key={k} className={`rounded-md border px-1.5 py-0.5 [direction:ltr] text-[10px] font-black tracking-widest tabular-nums ${c} ${n ? bg : 'opacity-35'}`}>
                         {k} {n}
                       </span>
                     ),
@@ -98,7 +105,7 @@ export function Scorer({
                 </div>
                 {/* phones: score sits in the name row so the buttons get the height */}
                 <span
-                  className={`ml-auto hidden font-display text-6xl font-black italic tabular-nums leading-none compact:block ${
+                  className={`ms-auto hidden font-display text-6xl [direction:ltr] font-black italic tabular-nums leading-none compact:block ${
                     won ? `${tone.text} ${tone.glow}` : 'text-white'
                   }`}
                 >
@@ -115,7 +122,7 @@ export function Scorer({
 
               <div className="relative flex items-center justify-center gap-5 py-3 compact:hidden">
                 <span
-                  className={`font-display text-8xl font-black italic tabular-nums leading-none transition md:text-9xl ${
+                  className={`font-display text-8xl [direction:ltr] font-black italic tabular-nums leading-none transition md:text-9xl ${
                     won ? `${tone.text} ${tone.glow} scale-110` : 'text-white'
                   }`}
                 >
@@ -142,7 +149,7 @@ export function Scorer({
                     key={f.type}
                     disabled={t.finished}
                     onClick={() => record(p, f.type)}
-                    className={`group relative flex min-h-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border-2 font-black shadow-lg transition active:scale-[0.97] disabled:opacity-25 compact:gap-0.5 ${tone.btn}`}
+                    className={`group relative flex min-h-0 [direction:ltr] flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border-2 font-black shadow-lg transition active:scale-[0.97] disabled:opacity-25 compact:gap-0.5 ${tone.btn}`}
                   >
                     <span className="text-[10px] uppercase tracking-widest opacity-80 short:hidden">{f.name}</span>
                     <span className="text-3xl leading-none text-white md:text-4xl compact:text-3xl">
@@ -157,14 +164,14 @@ export function Scorer({
                 <button
                   disabled={t.finished}
                   onClick={() => record(p, 'Warning')}
-                  className="rounded-xl border-2 border-amber-500/30 bg-amber-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-amber-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
+                  className="rounded-xl border-2 border-amber-500/30 [direction:ltr] bg-amber-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-amber-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
                 >
                   Warning
                 </button>
                 <button
                   disabled={t.finished}
                   onClick={() => record(p, 'Penalty')}
-                  className="rounded-xl border-2 border-orange-500/30 bg-orange-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-orange-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
+                  className="rounded-xl border-2 border-orange-500/30 [direction:ltr] bg-orange-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-orange-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
                 >
                   Penalty <span className="opacity-70">+1 opp</span>
                 </button>
@@ -201,6 +208,9 @@ export function Scorer({
           <button onClick={() => onChange({ ...m, swapped: !m.swapped })} className="btn btn-ghost max-sm:px-3">
             <ArrowLeftRight size={16} /> <span className="max-sm:hidden">Swap</span>
           </button>
+          <button onClick={toggleH2h} title="Flip the top player to face the far side" className={`btn hidden px-3 upright:inline-flex ${h2h ? 'border border-primary/40 bg-primary/15 text-accent' : 'btn-ghost'}`}>
+            <FlipVertical2 size={16} />
+          </button>
           {m.rules.setsToWin > 1 && <span className="label ml-1">Set {setNo}</span>}
           <div className="ml-auto flex min-w-0 justify-end gap-1.5 overflow-hidden">
             {m.events.slice(-5).reverse().map((e, i) => (
@@ -208,7 +218,7 @@ export function Scorer({
                 key={i}
                 className={`whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-black tracking-widest ${
                   e.player === 1 ? 'border-primary/30 text-accent' : 'border-p2/30 text-red-400'
-                } ${i === 0 ? '' : 'opacity-50'} ${i > 1 ? 'max-sm:hidden' : ''}`}
+                } ${i === 0 ? '' : 'opacity-50'} ${i > 0 ? 'max-sm:hidden' : ''}`}
               >
                 {SHORT[e.type]} · {names[e.player].split(' ')[0]}
               </span>
