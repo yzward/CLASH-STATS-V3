@@ -1,0 +1,10 @@
+{
+  "/_global-error/page": "app/_global-error/page.js",
+  "/_not-found/page": "app/_not-found/page.js",
+  "/api/pin/route": "app/api/pin/route.js",
+  "/api/t/[id]/m/[mid]/route": "app/api/t/[id]/m/[mid]/route.js",
+  "/api/t/[id]/route": "app/api/t/[id]/route.js",
+  "/e/[id]/m/[mid]/page": "app/e/[id]/m/[mid]/page.js",
+  "/e/[id]/page": "app/e/[id]/page.js",
+  "/page": "app/page.js"
+}

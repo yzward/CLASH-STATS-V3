@@ -1,0 +1,27 @@
+{
+  "version": 3,
+  "sources": [],
+  "sections": [
+    {"offset": {"line": 0, "column": 39}, "map": {"version":3,"sources":["../../../lib/pin.ts"],"sourcesContent":["import 'server-only';\nimport { timingSafeEqual } from 'node:crypto';\n\nexport function pinOk(req: Request): boolean {\n  const expected = process.env.EVENT_PIN;\n  if (!expected) return false;\n  const got = req.headers.get('x-event-pin') ?? '';\n  const a = Buffer.from(got);\n  const b = Buffer.from(expected);\n  return a.length === b.length && timingSafeEqual(a, b);\n}\n"],"names":["pinOk","req","expected","process","env","EVENT_PIN","got","headers","get","a","Buffer","from","b","length"],"mappings":"AACA,IAAA,EAAA,EAAA,CAAA,CAAA,kBAEO,SAASA,AAAMC,CAAY,EAChC,IAAMC,EAAWC,QAAQC,GAAG,CAACC,SAAS,CACtC,GAAI,CAACH,EAAU,OAAO,EACtB,IAAMI,EAAML,EAAIM,OAAO,CAACC,GAAG,CAAC,gBAAkB,GACxCC,EAAIC,OAAOC,IAAI,CAACL,GAChBM,EAAIF,OAAOC,IAAI,CAACT,GACtB,OAAOO,EAAEI,MAAM,GAAKD,EAAEC,MAAM,EAAI,CAAA,EAAA,EAAA,eAAe,EAACJ,EAAGG,EACrD"}},
+    {"offset": {"line": 0, "column": 253}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 260}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 316}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 323}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 441}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 448}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 614}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 621}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 781}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 788}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 958}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 965}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 1095}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 1102}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 1246}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 1253}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 1319}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 1326}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 1392}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}},
+    {"offset": {"line": 0, "column": 1399}, "map": {"version":3,"sources":[],"names":[],"mappings":""}},
+    {"offset": {"line": 0, "column": 1451}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}}]
+}

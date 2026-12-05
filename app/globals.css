@@ -1,0 +1,5 @@
+@import "tailwindcss";
+
+:root { color-scheme: dark; }
+html, body { background: #0b0b10; color: #f4f4f5; }
+button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }

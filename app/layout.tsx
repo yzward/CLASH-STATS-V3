@@ -1,21 +1,22 @@
-import React from 'react';
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from 'next';
+import './globals.css';
 
 export const metadata: Metadata = {
-  title: "Clash Stats Pro",
-  description: "Tournament Manager",
+  title: 'Clash Ref',
+  description: 'Lightweight match board and scorer for Clash League refs and organisers',
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 1,
+  themeColor: '#0b0b10',
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className="antialiased">
-        {children}
-      </body>
+    <html lang="en-NZ">
+      <body className="min-h-dvh antialiased font-sans">{children}</body>
     </html>
   );
 }
