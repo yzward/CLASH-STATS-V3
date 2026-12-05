@@ -1,6 +1,6 @@
 // Clash Ref service worker: keeps the app shell available with no wifi.
 // Pages: network first, cached copy when offline. Static assets: cache first. API calls: never cached.
-const CACHE = 'clash-ref-v1';
+const CACHE = 'clash-ref-v2';
 const SHELL = ['/', '/offline', '/offline/match', '/sync'];
 
 async function precache() {

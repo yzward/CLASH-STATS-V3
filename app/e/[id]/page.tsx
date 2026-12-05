@@ -4,6 +4,8 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
 import { RulesPicker } from '@/components/Scorer';
+import { PageHeader, Pill, SectionTitle } from '@/components/ui';
+import { Search } from 'lucide-react';
 import { fetchEvent, matchAction } from '@/lib/client';
 import type { MatchRules } from '@/lib/scoring';
 import { getDeviceRules, getMatch, onlineId, saveDeviceRules } from '@/lib/store';
@@ -94,32 +96,34 @@ export default function Board() {
         {err ? (
           <div className="space-y-3">
             <p className="text-red-400">{err}</p>
-            <Link href="/" className="text-violet-400 underline">Back</Link>
+            <Link href="/" className="btn btn-ghost">Back</Link>
           </div>
         ) : (
-          <p className="text-zinc-400">Loading event…</p>
+          <p className="label animate-pulse">Loading event…</p>
         )}
       </main>
     );
 
   return (
-    <main className="mx-auto max-w-3xl space-y-5 p-4 pb-24">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <Link href="/" className="text-xs text-zinc-500">← Home</Link>
-          <h1 className="truncate text-2xl font-black">{ev.name}</h1>
-          <p className="text-xs text-zinc-500">
-            {ev.source === 'engine' ? 'Clash Engine' : 'Challonge'} · {ev.type} · {ev.state} · updated{' '}
-            {new Date(ev.fetchedAt).toLocaleTimeString('en-NZ')}
-            {err && <span className="text-amber-400"> · connection problem: {err}</span>}
-          </p>
-        </div>
-        <AuthBar me={me} />
-      </header>
+    <main className="mx-auto max-w-3xl space-y-5 p-5 pb-24">
+      <PageHeader
+        back="/"
+        backLabel="Home"
+        title={ev.name}
+        right={<AuthBar me={me} />}
+        subtitle={
+          <span className="flex flex-wrap items-center gap-2">
+            <Pill tone="primary">{ev.source === 'engine' ? 'Clash Engine' : 'Challonge'}</Pill>
+            <span className="capitalize">{ev.type}</span>·<span className="capitalize">{ev.state}</span>·
+            <span>updated {new Date(ev.fetchedAt).toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</span>
+            {err && <Pill tone="warn">Connection problem</Pill>}
+          </span>
+        }
+      />
 
       {rules && (
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="text-zinc-500">Match rules{ev.rules.pointCap ? ' (from bracket)' : ' on this device'}:</span>
+        <div className="card flex flex-wrap items-center gap-3 p-3">
+          <span className="label">Match rules{ev.rules.pointCap ? ' · from bracket' : ' · this device'}</span>
           <RulesPicker
             value={rules}
             onChange={(r) => {
@@ -130,19 +134,17 @@ export default function Board() {
         </div>
       )}
 
-      <input
-        value={q}
-        onChange={(e) => setQ(e.target.value)}
-        placeholder="Find a player…"
-        className="w-full rounded-xl border border-zinc-800 bg-zinc-900 px-4 py-3"
-      />
+      <div className="relative">
+        <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a player…" className="field pl-11" />
+      </div>
 
       <Section title="In progress" count={groups.live.length}>
         {groups.live.map((m) => (
           <Card key={m.id} m={m}>
             {canWrite && (
               <>
-                <Link href={scoreUrl(m)} className="rounded-lg bg-violet-600 px-4 py-2 text-center font-semibold">
+                <Link href={scoreUrl(m)} className="btn btn-primary">
                   {getMatch(onlineId(ev.key, m.id)) ? 'Resume' : 'Score'}
                 </Link>
                 {ev.canClaim && (
@@ -162,7 +164,7 @@ export default function Board() {
               <button
                 disabled={busy !== null}
                 onClick={() => act(m, 'claim')}
-                className="rounded-lg bg-emerald-600 px-4 py-2 font-semibold disabled:opacity-50"
+                className="btn btn-primary"
               >
                 {busy === m.id ? '…' : getMatch(onlineId(ev.key, m.id)) ? 'Resume' : 'Ref this'}
               </button>
@@ -171,7 +173,7 @@ export default function Board() {
         ))}
       </Section>
 
-      {groups.waiting > 0 && <p className="text-sm text-zinc-500">{groups.waiting} more matches waiting on earlier results.</p>}
+      {groups.waiting > 0 && <p className="label">{groups.waiting} more waiting on earlier results</p>}
 
       <Section title="Completed" count={groups.done.length} collapsed={!showDone} onToggle={() => setShowDone((s) => !s)}>
         {groups.done.map((m) => (
@@ -185,14 +187,14 @@ export default function Board() {
       </Section>
 
       {me && !canWrite && (
-        <p className="text-sm text-zinc-500">
+        <p className="card p-4 text-sm text-muted">
           {me.ref ? `View only: your account is "${me.ref.role}", not a ref.` : 'View only. Sign in with a ref account to score matches.'}{' '}
-          No wifi or no account? Use the <Link href="/offline" className="underline">offline scorer</Link>.
+          No wifi or no account? Use the <Link href="/offline" className="font-semibold text-accent">offline scorer</Link>.
         </p>
       )}
 
       {toast && (
-        <div className="fixed inset-x-4 bottom-4 mx-auto max-w-md rounded-xl bg-red-900 px-4 py-3 text-sm shadow-lg">{toast}</div>
+        <div className="fixed inset-x-4 bottom-4 mx-auto max-w-md rounded-xl border border-red-500/30 bg-red-950/90 px-4 py-3 text-sm font-semibold text-red-200 shadow-lg backdrop-blur">{toast}</div>
       )}
     </main>
   );
@@ -201,29 +203,34 @@ export default function Board() {
 function Section(props: { title: string; count: number; children: React.ReactNode; collapsed?: boolean; onToggle?: () => void }) {
   return (
     <section className="space-y-2">
-      <button onClick={props.onToggle} disabled={!props.onToggle}
-        className="flex w-full items-center gap-2 text-sm uppercase tracking-wide text-zinc-400">
-        {props.title} <span className="rounded-full bg-zinc-800 px-2 text-xs">{props.count}</span>
-        {props.onToggle && <span className="ml-auto text-xs">{props.collapsed ? 'Show' : 'Hide'}</span>}
-      </button>
-      {!props.collapsed && <div className="space-y-2">{props.children}</div>}
+      <SectionTitle
+        count={props.count}
+        right={props.onToggle && (
+          <button onClick={props.onToggle} className="label hover:text-white">{props.collapsed ? 'Show' : 'Hide'}</button>
+        )}
+      >
+        {props.title}
+      </SectionTitle>
+      {!props.collapsed && (props.count ? <div className="space-y-2">{props.children}</div> : <p className="text-xs text-zinc-600">None</p>)}
     </section>
   );
 }
 
 function Card({ m, children, done }: { m: EventMatch; children?: React.ReactNode; done?: boolean }) {
   const name = (p: EventMatch['p1'], side: 1 | 2) => (
-    <span className={done ? (m.winnerSide === side ? 'font-bold text-white' : 'text-zinc-500') : 'font-semibold'}>{p?.name ?? 'TBD'}</span>
+    <span className={`truncate ${done ? (m.winnerSide === side ? 'font-black text-white' : 'text-zinc-500') : 'font-bold'}`}>{p?.name ?? 'TBD'}</span>
   );
   return (
-    <div className="flex items-center gap-3 rounded-xl bg-zinc-900 px-4 py-3">
-      <div className="w-20 shrink-0 text-xs text-zinc-500">
-        <div className="font-mono text-zinc-300">{m.identifier}</div>
-        {m.stage}
+    <div className={`card flex items-center gap-3 px-4 py-3 ${m.underway && !done ? 'border-primary/40 bg-primary/5' : ''}`}>
+      <div className="w-20 shrink-0">
+        <div className="font-display text-lg font-black italic leading-none">{m.identifier || '–'}</div>
+        <div className="label mt-1 !text-[9px] leading-tight">{m.stage}</div>
       </div>
-      <div className="min-w-0 flex-1 truncate">
-        {name(m.p1, 1)} <span className="text-zinc-600">vs</span> {name(m.p2, 2)}
-        {done && m.scores && <span className="ml-2 font-mono text-xs text-zinc-400">{m.scores}</span>}
+      <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-2">
+        {name(m.p1, 1)}
+        <span className="text-[10px] font-black tracking-widest text-zinc-600">VS</span>
+        {name(m.p2, 2)}
+        {done && m.scores && <span className="font-mono text-xs text-muted sm:ml-2">{m.scores}</span>}
       </div>
       <div className="flex shrink-0 gap-2">{children}</div>
     </div>
@@ -237,7 +244,7 @@ function TwoStep(props: {
   const armed = props.confirm === props.id;
   return (
     <button disabled={props.busy} onClick={() => (armed ? props.onConfirm() : props.setConfirm(props.id))}
-      className={`rounded-lg px-3 py-2 text-sm ${armed ? 'bg-red-700' : 'bg-zinc-800'}`}>
+      className={`btn ${armed ? 'border border-red-500/40 bg-red-500/15 text-red-300' : 'btn-ghost'}`}>
       {props.busy ? '…' : armed ? props.confirmLabel : props.label}
     </button>
   );

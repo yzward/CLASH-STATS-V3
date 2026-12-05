@@ -25,16 +25,16 @@ export function AuthBar({ me }: { me: Me | null }) {
   const [emailMode, setEmailMode] = useState(false);
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState('');
-  if (!me) return <span className="text-xs text-zinc-500">…</span>;
+  if (!me) return <span className="label">…</span>;
 
   if (me.ref)
     return (
       <div className="flex items-center gap-2 text-xs">
-        <span className={`rounded-full px-3 py-1 ${me.allowed ? 'bg-emerald-900/50 text-emerald-300' : 'bg-zinc-800 text-zinc-300'}`}>
+        <span className={`rounded-full border px-3 py-1 font-black uppercase tracking-widest text-[10px] ${me.allowed ? 'border-primary/30 bg-primary/10 text-accent' : 'border-border bg-card text-muted'}`}>
           {me.ref.name} · {me.ref.role}
         </span>
         <button
-          className="text-zinc-500 underline"
+          className="label hover:text-white"
           onClick={async () => {
             await browserClient().auth.signOut();
             location.reload();
@@ -59,15 +59,15 @@ export function AuthBar({ me }: { me: Me | null }) {
         }}
       >
         {sent ? (
-          <span className="text-zinc-300">{sent}</span>
+          <span className="text-muted">{sent}</span>
         ) : (
           <>
             <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com"
-              className="w-44 rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1" />
-            <button disabled={busy} className="rounded-full bg-indigo-600 px-3 py-1 font-semibold">Send link</button>
+              className="w-44 rounded-full border border-border bg-card px-3 py-1.5" />
+            <button disabled={busy} className="btn btn-primary !rounded-full !px-3 !py-1.5">Send link</button>
           </>
         )}
-        <button type="button" className="text-zinc-500 underline" onClick={() => { setEmailMode(false); setSent(''); }}>Back</button>
+        <button type="button" className="label hover:text-white" onClick={() => { setEmailMode(false); setSent(''); }}>Back</button>
       </form>
     );
 
@@ -75,15 +75,15 @@ export function AuthBar({ me }: { me: Me | null }) {
     <div className="flex items-center gap-2 text-xs">
       <button
         disabled={busy}
-        className="rounded-full bg-indigo-600 px-3 py-1 font-semibold"
+        className="btn btn-primary !rounded-full !px-3 !py-1.5 whitespace-nowrap"
         onClick={async () => {
           setBusy(true);
           await browserClient().auth.signInWithOAuth({ provider: 'discord', options: { redirectTo: redirectTo() } });
         }}
       >
-        Sign in with Discord
+        Sign in<span className="hidden sm:inline"> with Discord</span>
       </button>
-      <button className="text-zinc-400 underline" onClick={() => setEmailMode(true)}>or email</button>
+      <button className="label whitespace-nowrap hover:text-white" onClick={() => setEmailMode(true)}>or email</button>
     </div>
   );
 }

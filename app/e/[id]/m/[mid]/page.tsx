@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
-import { Scorer } from '@/components/Scorer';
+import { Scorer, ScorerHeader } from '@/components/Scorer';
+import { Pill } from '@/components/ui';
 import { fetchEvent, matchAction, submitMatch } from '@/lib/client';
 import { getDeviceRules, getMatch, getRefName, onlineId, putMatch, type LocalMatch } from '@/lib/store';
 import type { EventData, EventMatch } from '@/lib/types';
@@ -69,36 +70,36 @@ export default function OnlineScorer() {
   }
 
   const header = (
-    <div className="flex items-center gap-3 px-4 py-2 text-sm">
-      <Link href={board} className="text-zinc-400">← Board</Link>
-      {match && <span className="font-mono text-zinc-300">{match.identifier}</span>}
-      {match && <span className="text-zinc-500">{match.stage}</span>}
-      {m && (
-        <span className="text-zinc-500">
-          · First to {m.rules.pointCap}
-          {m.rules.setsToWin > 1 && `, best of ${m.rules.setsToWin * 2 - 1}`}
-        </span>
-      )}
-      <div className="ml-auto"><AuthBar me={me} /></div>
-    </div>
+    <ScorerHeader
+      back={board}
+      backLabel="Board"
+      info={
+        <>
+          {match && <span className="font-display text-lg font-black italic">{match.identifier}</span>}
+          {match && <span className="label">{match.stage}</span>}
+          {m && <Pill tone="primary">First to {m.rules.pointCap}{m.rules.setsToWin > 1 && ` · Bo${m.rules.setsToWin * 2 - 1}`}</Pill>}
+        </>
+      }
+      right={<AuthBar me={me} />}
+    />
   );
 
   const notice = (text: React.ReactNode) => (
     <main className="min-h-dvh">
       {header}
-      <div className="max-w-md space-y-3 p-6">
-        <div>{text}</div>
-        <Link href={board} className="text-violet-400 underline">Back to board</Link>
+      <div className="mx-auto max-w-md space-y-4 p-6">
+        <div className="card p-5">{text}</div>
+        <Link href={board} className="btn btn-ghost">Back to board</Link>
       </div>
     </main>
   );
 
-  if (!ev || !match) return notice(<p className={err ? 'text-red-400' : 'text-zinc-400'}>{err || 'Loading match…'}</p>);
-  if (me && !me.allowed) return notice(<p className="text-zinc-400">Sign in with a ref account to score. Or use the offline scorer.</p>);
+  if (!ev || !match) return notice(<p className={err ? 'text-red-400' : 'label animate-pulse'}>{err || 'Loading match…'}</p>);
+  if (me && !me.allowed) return notice(<p className="text-sm text-muted">Sign in with a ref account to score, or use the <Link href="/offline" className="font-semibold text-accent">offline scorer</Link>.</p>);
   if (match.state === 'complete' && !m?.events.length)
     return notice(<p>Already reported ({match.p1?.name} vs {match.p2?.name}, {match.scores}).</p>);
   if (!match.p1 || !match.p2) return notice(<p>Still waiting on earlier results.</p>);
-  if (!m) return notice(<p className="text-zinc-400">Loading…</p>);
+  if (!m) return notice(<p className="label animate-pulse">Loading…</p>);
 
   if (ev.canClaim && !match.underway && !m.events.length && match.state === 'open')
     return notice(
@@ -115,10 +116,10 @@ export default function OnlineScorer() {
             setBusy(false);
           }
         }}
-        className="w-full rounded-xl bg-emerald-600 py-3 font-bold disabled:opacity-50"
+        className="btn btn-primary w-full flex-col py-4 text-sm"
       >
         {busy ? '…' : `Start reffing ${match.p1.name} vs ${match.p2.name}`}
-        {err && <span className="block text-sm font-normal text-red-200">{err}</span>}
+        {err && <span className="block normal-case tracking-normal font-semibold text-red-200">{err}</span>}
       </button>,
     );
 
@@ -130,10 +131,10 @@ export default function OnlineScorer() {
       finishPanel={() => (
         <>
           <button onClick={submit} disabled={busy}
-            className="rounded-xl bg-amber-500 px-6 py-4 text-lg font-black text-black disabled:opacity-50">
+            className="btn btn-gold px-6 py-4 text-sm">
             {busy ? 'Sending…' : 'Submit result'}
           </button>
-          {err && <p className="w-full text-sm text-red-400">{err}. Saved on this device: you can sync it later.</p>}
+          {err && <p className="w-full text-xs font-semibold text-red-400">{err}. Saved on this device: you can sync it later.</p>}
         </>
       )}
     />

@@ -1,5 +1,53 @@
 @import "tailwindcss";
 
-:root { color-scheme: dark; }
-html, body { background: #0b0b10; color: #f4f4f5; }
-button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+/* Clash Stats Pro V3 look: black, deep card greys, Clash purple, Tourney display type. */
+@theme {
+  --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-tourney), var(--font-poppins), sans-serif;
+
+  --color-primary: #7c3aed;
+  --color-accent: #a855f7;
+  --color-background: #000000;
+  --color-card: #0a0a0a;
+  --color-raised: #111113;
+  --color-border: #1a1a1a;
+  --color-muted: #a1a1aa;
+  --color-p2: #ef4444;
+}
+
+@layer base {
+  :root { color-scheme: dark; }
+  body {
+    @apply bg-background text-white font-sans;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    background-image: radial-gradient(60rem 30rem at 50% -10rem, rgb(124 58 237 / 0.14), transparent 70%);
+    background-attachment: fixed;
+  }
+  h1, h2 { @apply font-display; }
+  button { touch-action: manipulation; -webkit-tap-highlight-color: transparent; cursor: pointer; }
+  button:disabled { cursor: default; }
+  input, select { @apply outline-none; }
+  input:focus, select:focus { @apply border-primary/60 ring-2 ring-primary/20; }
+}
+
+@utility label {
+  @apply text-[10px] font-black uppercase tracking-widest text-muted;
+}
+@utility card {
+  @apply rounded-2xl border border-border bg-card;
+}
+@utility field {
+  @apply w-full rounded-xl border border-border bg-raised px-4 py-3 text-sm font-medium placeholder:text-zinc-600 transition;
+}
+@utility btn {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-widest transition active:scale-[0.98] disabled:opacity-40;
+}
+@utility btn-primary {
+  @apply bg-primary text-white shadow-lg shadow-primary/20 hover:bg-primary/85;
+}
+@utility btn-ghost {
+  @apply border border-border bg-card text-muted hover:border-primary/40 hover:text-white;
+}
+@utility btn-gold {
+  @apply bg-amber-400 text-black shadow-lg shadow-amber-400/20 hover:bg-amber-300;
+}

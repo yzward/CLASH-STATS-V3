@@ -2,7 +2,8 @@
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Scorer } from '@/components/Scorer';
+import { Scorer, ScorerHeader } from '@/components/Scorer';
+import { Pill } from '@/components/ui';
 import { getMatch, putMatch, type LocalMatch } from '@/lib/store';
 
 export default function OfflineMatch() {
@@ -16,8 +17,8 @@ export default function OfflineMatch() {
   if (m === null)
     return (
       <main className="p-6">
-        <p>That match isn't on this device.</p>
-        <Link href="/offline" className="text-violet-400 underline">Back</Link>
+        <p className="card p-5">That match isn't on this device.</p>
+        <Link href="/offline" className="btn btn-ghost mt-4">Back</Link>
       </main>
     );
 
@@ -31,15 +32,18 @@ export default function OfflineMatch() {
       m={m}
       onChange={update}
       header={
-        <div className="flex items-center gap-3 px-4 py-2 text-sm">
-          <Link href="/offline" className="text-zinc-400">← Matches</Link>
-          {m.label && <span className="text-zinc-300">{m.label}</span>}
-          <span className="text-zinc-500">
-            First to {m.rules.pointCap}
-            {m.rules.setsToWin > 1 && `, best of ${m.rules.setsToWin * 2 - 1}`} · ref {m.refName}
-          </span>
-          <span className="ml-auto rounded-full bg-zinc-800 px-3 py-1 text-xs text-zinc-300">Offline</span>
-        </div>
+        <ScorerHeader
+          back="/offline"
+          backLabel="Matches"
+          info={
+            <>
+              {m.label && <span className="font-display text-lg font-black italic">{m.label}</span>}
+              <Pill tone="primary">First to {m.rules.pointCap}{m.rules.setsToWin > 1 && ` · Bo${m.rules.setsToWin * 2 - 1}`}</Pill>
+              <span className="label">Ref {m.refName}</span>
+            </>
+          }
+          right={<Pill>Offline</Pill>}
+        />
       }
       finishPanel={() => (
         <button
@@ -47,7 +51,7 @@ export default function OfflineMatch() {
             putMatch({ ...m, finishedAt: new Date().toISOString() });
             router.push('/offline');
           }}
-          className="rounded-xl bg-amber-500 px-6 py-4 text-lg font-black text-black"
+          className="btn btn-gold px-6 py-4 text-sm"
         >
           Save match
         </button>

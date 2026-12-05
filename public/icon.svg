@@ -1,6 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#0b0b10"/>
-  <circle cx="256" cy="256" r="170" fill="none" stroke="#7c3aed" stroke-width="44"/>
-  <circle cx="256" cy="256" r="88" fill="#e11d48"/>
-  <path d="M256 86 L286 226 L256 256 L226 226 Z" fill="#f4f4f5"/>
+  <defs><radialGradient id="g" cx="50%" cy="0%" r="90%"><stop offset="0" stop-color="#2e1065"/><stop offset="1" stop-color="#000"/></radialGradient></defs>
+  <rect width="512" height="512" rx="112" fill="url(#g)"/>
+  <g transform="translate(66 178) scale(1.96)">
+    <path fill="#7c3aed" d="M124.15,22.77h16.23l-8.63,33.6h-16.23l8.63-33.6Z"/>
+    <path fill="#7c3aed" d="M150.99,10.54h16.23l-11.77,45.83h-16.23l11.77-45.83Z"/>
+    <path fill="#7c3aed" d="M177.39,0h16.23l-14.47,56.37h-16.23L177.39,0Z"/>
+    <path fill="#fff" d="M8.62,78.96L0,67.36,14.27,11.77,28.85.18h51.43l8.67,11.6-4.65,18.11h-15.91l2.66-10.35-2.56-3.43h-35.95l-4.32,3.430-10.29,40.07,2.56,3.43h35.95l4.32-3.43,2.66-10.35h15.91l-4.65,18.11-14.62,11.6H8.62Z"/>
+    <path fill="#fff" d="M86.34,78.96L106.56.18h15.930l-16.14,62.85h71.28l-4.09,15.93h-87.21Z"/>
+  </g>
 </svg>

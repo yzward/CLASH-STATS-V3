@@ -1,8 +1,10 @@
 'use client';
+import { ChevronRight, RefreshCw, Swords, WifiOff } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
+import { PageHeader, Pill } from '@/components/ui';
 import { allMatches } from '@/lib/store';
 
 const RECENT = 'clash-ref:recent';
@@ -29,55 +31,58 @@ export default function Home() {
   }
 
   return (
-    <main className="mx-auto max-w-md space-y-8 p-6 pt-10">
-      <header className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-black tracking-tight">Clash Ref</h1>
-          <p className="mt-1 text-zinc-400">Scorer and match board for event day.</p>
-        </div>
-        <AuthBar me={me} />
-      </header>
+    <main className="mx-auto max-w-lg space-y-6 p-5 pt-6">
+      <PageHeader right={<AuthBar me={me} />} />
 
-      <section className="space-y-3 rounded-2xl bg-zinc-900/60 p-4">
-        <h2 className="font-bold">Online</h2>
-        <p className="text-sm text-zinc-400">
-          Pull matches from Challonge or the Clash Engine, push results back and save stats. Refs sign in with Discord or email.
-        </p>
+      <div className="pt-4">
+        <p className="label text-accent">Clash League NZ</p>
+        <h1 className="mt-1 font-display text-4xl font-black italic leading-none tracking-tight">Event day scorer</h1>
+        <p className="mt-2 text-sm text-muted">For refs and organisers. Works with Challonge, the Clash Engine, or no wifi at all.</p>
+      </div>
+
+      <section className="card space-y-4 p-5">
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/15 text-accent"><Swords size={20} /></span>
+          <div>
+            <h2 className="text-lg font-black italic">Online</h2>
+            <p className="text-xs text-muted">Pull matches, push results, save stats. Sign in with Discord or email.</p>
+          </div>
+        </div>
         <form onSubmit={go} className="space-y-2">
-          <input
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder="Challonge link, or Clash Engine bracket link / id"
-            className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3"
-          />
-          <button className="w-full rounded-xl bg-violet-600 py-3 font-bold">Open event</button>
+          <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Challonge link, or Clash Engine bracket link / id" className="field" />
+          <button className="btn btn-primary w-full py-3.5">Open event</button>
         </form>
         {recent.length > 0 && (
-          <div className="space-y-1 pt-1">
+          <div className="space-y-1.5">
+            <p className="label">Recent</p>
             {recent.map((r) => (
-              <Link key={r.id} href={`/e/${encodeURIComponent(r.id)}`} className="block truncate rounded-lg px-2 py-1.5 text-sm hover:bg-zinc-800">
-                {r.name}
+              <Link key={r.id} href={`/e/${encodeURIComponent(r.id)}`}
+                className="flex items-center gap-2 rounded-xl border border-border bg-raised px-3 py-2.5 text-sm font-semibold hover:border-primary/40">
+                <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                <Pill>{r.id.startsWith('e:') ? 'Engine' : 'Challonge'}</Pill>
+                <ChevronRight size={16} className="text-muted" />
               </Link>
             ))}
           </div>
         )}
       </section>
 
-      <section className="space-y-3 rounded-2xl bg-zinc-900/60 p-4">
-        <h2 className="font-bold">Offline</h2>
-        <p className="text-sm text-zinc-400">
-          No sign in, no wifi needed. Type the player names and score. Sync to the event or export CSV afterwards.
-        </p>
-        <Link href="/offline" className="block w-full rounded-xl bg-zinc-800 py-3 text-center font-bold">
-          Open offline scorer
-        </Link>
-      </section>
+      <Link href="/offline" className="card group flex items-center gap-3 p-5 hover:border-primary/40">
+        <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/5 text-white"><WifiOff size={20} /></span>
+        <div className="flex-1">
+          <h2 className="text-lg font-black italic">Offline scorer</h2>
+          <p className="text-xs text-muted">No sign in, no wifi. Type names, score, sync or export later.</p>
+        </div>
+        <ChevronRight className="text-muted transition group-hover:translate-x-0.5 group-hover:text-white" />
+      </Link>
 
-      <Link href="/sync" className="block rounded-2xl bg-zinc-900/60 p-4">
-        <span className="font-bold">Sync stats & export</span>
-        <span className="block text-sm text-zinc-400">
-          {pending ? `${pending} match${pending > 1 ? 'es' : ''} on this device waiting to sync` : 'Nothing waiting on this device'}
-        </span>
+      <Link href="/sync" className="card group flex items-center gap-3 p-5 hover:border-primary/40">
+        <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/5 text-white"><RefreshCw size={20} /></span>
+        <div className="flex-1">
+          <h2 className="text-lg font-black italic">Sync & export</h2>
+          <p className="text-xs text-muted">Match device scores to the event and save stats, or download CSV.</p>
+        </div>
+        {pending > 0 ? <Pill tone="warn">{pending} to sync</Pill> : <ChevronRight className="text-muted" />}
       </Link>
     </main>
   );

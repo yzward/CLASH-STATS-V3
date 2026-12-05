@@ -3,6 +3,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { RulesPicker } from '@/components/Scorer';
+import { PageHeader, Pill, SectionTitle } from '@/components/ui';
+import { Download, Play, RefreshCw, X } from 'lucide-react';
 import { download, finishesCsv, matchesCsv } from '@/lib/csv';
 import { tally, type MatchRules } from '@/lib/scoring';
 import { allMatches, getDeviceRules, getRefName, onStoreChange, putMatch, removeMatch, saveDeviceRules, setRefName, type LocalMatch } from '@/lib/store';
@@ -43,73 +45,71 @@ export default function Offline() {
   const stamp = new Date().toISOString().slice(0, 10);
 
   return (
-    <main className="mx-auto max-w-2xl space-y-6 p-4 pb-16">
-      <header>
-        <Link href="/" className="text-xs text-zinc-500">← Home</Link>
-        <h1 className="text-2xl font-black">Offline scorer</h1>
-        <p className="text-sm text-zinc-400">Everything is saved on this device. Sync or export when you're back online.</p>
-      </header>
+    <main className="mx-auto max-w-2xl space-y-6 p-5 pb-16">
+      <PageHeader back="/" backLabel="Home" title="Offline scorer" right={<Pill>Offline</Pill>}
+        subtitle="Saved on this device. Sync or export when you're back online." />
 
-      <form onSubmit={start} className="space-y-3 rounded-2xl bg-zinc-900/60 p-4">
+      <form onSubmit={start} className="card space-y-3 p-5">
+        <SectionTitle>New match</SectionTitle>
         <input value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Your name (ref)" required
-          className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3" />
+          className="field" />
         <div className="grid grid-cols-2 gap-2">
           <input value={p1} onChange={(e) => setP1(e.target.value)} placeholder="Player 1" required
-            className="rounded-xl border border-violet-800 bg-zinc-900 px-4 py-3" />
+            className="field !border-primary/40" />
           <input value={p2} onChange={(e) => setP2(e.target.value)} placeholder="Player 2" required
-            className="rounded-xl border border-rose-800 bg-zinc-900 px-4 py-3" />
+            className="field !border-p2/40" />
         </div>
         <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Table / round (optional)"
-          className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3" />
+          className="field" />
         {rules && <RulesPicker value={rules} onChange={(r) => { setRules(r); saveDeviceRules('offline', r); }} />}
-        <button className="w-full rounded-xl bg-violet-600 py-3 font-bold">Start match</button>
+        <button className="btn btn-primary w-full py-3.5"><Play size={16} /> Start match</button>
       </form>
 
       <section className="space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm uppercase tracking-wide text-zinc-400">Matches on this device</h2>
-          <span className="rounded-full bg-zinc-800 px-2 text-xs">{list.length}</span>
-          <div className="ml-auto flex gap-2">
-            <button disabled={!list.length} onClick={() => download(`clash-matches-${stamp}.csv`, matchesCsv(list))}
-              className="rounded-lg bg-zinc-800 px-3 py-1.5 text-sm disabled:opacity-40">Export matches CSV</button>
-            <button disabled={!list.length} onClick={() => download(`clash-finishes-${stamp}.csv`, finishesCsv(list))}
-              className="rounded-lg bg-zinc-800 px-3 py-1.5 text-sm disabled:opacity-40">Export finishes CSV</button>
+        <SectionTitle count={list.length} right={
+          <div className="flex gap-2">
+            <button disabled={!list.length} onClick={() => download(`clash-matches-${stamp}.csv`, matchesCsv(list))} className="btn btn-ghost !px-3 !py-1.5">
+              <Download size={14} /> Matches
+            </button>
+            <button disabled={!list.length} onClick={() => download(`clash-finishes-${stamp}.csv`, finishesCsv(list))} className="btn btn-ghost !px-3 !py-1.5">
+              <Download size={14} /> Finishes
+            </button>
           </div>
-        </div>
-        {todays.length < list.length && <p className="text-xs text-zinc-500">{todays.length} from today, {list.length - todays.length} earlier.</p>}
+        }>On this device</SectionTitle>
+        {todays.length < list.length && <p className="label">{todays.length} from today, {list.length - todays.length} earlier.</p>}
+        {list.length === 0 && <p className="card p-5 text-center text-sm text-muted">No matches yet. Start one above.</p>}
         {list.map((m) => {
           const t = tally(m.events, m.rules);
           const status = !m.finishedAt ? 'Scoring' : m.statsSaved ? 'Synced' : m.pushed ? 'Result sent, stats to sync' : 'To sync';
           return (
-            <div key={m.localId} className="flex items-center gap-3 rounded-xl bg-zinc-900 px-4 py-3">
+            <div key={m.localId} className="card flex items-center gap-3 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <div className="truncate">
-                  <span className={t.winner === 1 ? 'font-bold' : ''}>{m.p1Name}</span> <span className="text-zinc-600">vs</span>{' '}
-                  <span className={t.winner === 2 ? 'font-bold' : ''}>{m.p2Name}</span>
+                  <span className={t.winner === 1 ? 'font-black' : t.winner ? 'text-zinc-500' : 'font-bold'}>{m.p1Name}</span>{' '}
+                  <span className="text-[10px] font-black tracking-widest text-zinc-600">VS</span>{' '}
+                  <span className={t.winner === 2 ? 'font-black' : t.winner ? 'text-zinc-500' : 'font-bold'}>{m.p2Name}</span>
                 </div>
-                <div className="truncate text-xs text-zinc-500">
+                <div className="truncate text-[11px] text-muted">
                   {[m.label, m.eventName, new Date(m.startedAt).toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit' }), `ref ${m.refName}`]
                     .filter(Boolean).join(' · ')}
                   {m.note && <span className="text-amber-400"> · {m.note}</span>}
                 </div>
               </div>
-              <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${m.statsSaved ? 'bg-emerald-900/50 text-emerald-300' : 'bg-zinc-800 text-zinc-300'}`}>
-                {status}
-              </span>
+              <Pill tone={m.statsSaved ? 'good' : !m.finishedAt ? 'primary' : 'warn'}>{status}</Pill>
               {!m.finishedAt && (
                 <Link href={m.mode === 'online' ? `/e/${encodeURIComponent(m.eventKey!)}/m/${encodeURIComponent(m.matchId!)}` : `/offline/match?id=${m.localId}`}
-                  className="rounded-lg bg-violet-600 px-3 py-1.5 text-sm font-semibold">Resume</Link>
+                  className="btn btn-primary !px-3 !py-1.5">Resume</Link>
               )}
               <button onClick={() => (confirm === m.localId ? removeMatch(m.localId) : setConfirm(m.localId))}
-                className={`rounded-lg px-2 py-1.5 text-xs ${confirm === m.localId ? 'bg-red-700' : 'text-zinc-500'}`}>
-                {confirm === m.localId ? 'Delete?' : '✕'}
+                className={`btn !px-2 !py-1.5 ${confirm === m.localId ? 'border border-red-500/40 bg-red-500/15 text-red-300' : 'text-muted hover:text-white'}`}>
+                {confirm === m.localId ? 'Delete?' : <X size={14} />}
               </button>
             </div>
           );
         })}
       </section>
 
-      <Link href="/sync" className="block rounded-xl bg-indigo-600 py-3 text-center font-bold">Sync to an event</Link>
+      {list.length > 0 && <Link href="/sync" className="btn btn-ghost w-full py-3.5"><RefreshCw size={16} /> Sync to an event</Link>}
     </main>
   );
 }
