@@ -80,7 +80,7 @@ export function Scorer({
           return (
             <section
               key={p}
-              className={`relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card bg-gradient-to-b ${tone.tint} to-transparent p-4 compact:rounded-2xl compact:p-2.5 transition ${h2h && idx === 0 ? 'upright:rotate-180' : ''} ${idx === 1 ? 'md:[direction:rtl] short:[direction:rtl]' : ''} ${
+              className={`relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card bg-gradient-to-b ${tone.tint} to-transparent p-4 compact:rounded-2xl compact:p-2.5 transition ${h2h && idx === 0 ? 'upright:rotate-180' : ''} ${
                 won ? `ring-4 ${tone.ring}` : ''
               }`}
             >
@@ -89,12 +89,27 @@ export function Scorer({
                 {score}
               </span>
 
-              <div className="relative flex items-center justify-between gap-3">
+              {/* head to head: [score] Name || Name [score], mirrored when the cards sit side by side */}
+              <div className={`relative flex items-center gap-3 compact:gap-2.5 ${idx === 1 ? 'md:[direction:rtl] short:[direction:rtl]' : ''}`}>
+                <span
+                  className={`flex shrink-0 items-start font-display text-6xl font-black italic tabular-nums leading-none [direction:ltr] md:text-8xl compact:text-6xl ${
+                    won ? `${tone.text} ${tone.glow}` : 'text-white'
+                  }`}
+                >
+                  {score}
+                  {m.rules.setsToWin > 1 && (
+                    <span className="ml-1.5 inline-flex flex-col gap-1" title={`${sets} set(s)`}>
+                      {Array.from({ length: m.rules.setsToWin }).map((_, i) => (
+                        <span key={i} className={`h-2 w-2 rounded-full border md:h-3 md:w-3 compact:h-2 compact:w-2 ${i < sets ? `${tone.bar} border-transparent` : 'border-border bg-white/5'}`} />
+                      ))}
+                    </span>
+                  )}
+                </span>
                 <div className="min-w-0 rounded-xl border border-border bg-black/60 [direction:ltr] px-3 py-2 backdrop-blur compact:py-1.5">
                   <p className="label !text-[9px]">{p === 1 ? 'Player 1' : 'Player 2'}</p>
-                  <p className="truncate text-base font-black uppercase tracking-tight sm:text-lg">{names[p]}</p>
+                  <p className="truncate text-base font-black uppercase tracking-tight sm:text-lg md:text-2xl compact:text-lg">{names[p]}</p>
                 </div>
-                <div className="flex shrink-0 flex-col gap-1 sm:flex-row" title={`${warns} warning(s), ${pens} penalty(s)`}>
+                <div className="ms-auto flex shrink-0 flex-col gap-1 sm:flex-row" title={`${warns} warning(s), ${pens} penalty(s)`}>
                   {([['WRN', warns, 'border-amber-500/40 text-amber-400', 'bg-amber-500/15'], ['PEN', pens, 'border-orange-500/40 text-orange-400', 'bg-orange-500/15']] as const).map(
                     ([k, n, c, bg]) => (
                       <span key={k} className={`rounded-md border px-1.5 py-0.5 [direction:ltr] text-[10px] font-black tracking-widest tabular-nums ${c} ${n ? bg : 'opacity-35'}`}>
@@ -103,47 +118,9 @@ export function Scorer({
                     ),
                   )}
                 </div>
-                {/* phones: score sits in the name row so the buttons get the height */}
-                <span
-                  className={`ms-auto hidden font-display text-6xl [direction:ltr] font-black italic tabular-nums leading-none compact:block ${
-                    won ? `${tone.text} ${tone.glow}` : 'text-white'
-                  }`}
-                >
-                  {score}
-                  {m.rules.setsToWin > 1 && (
-                    <span className="ml-1.5 inline-flex flex-col gap-1 align-top" title={`${sets} set(s)`}>
-                      {Array.from({ length: m.rules.setsToWin }).map((_, i) => (
-                        <span key={i} className={`h-2 w-2 rounded-full border ${i < sets ? `${tone.bar} border-transparent` : 'border-border bg-white/5'}`} />
-                      ))}
-                    </span>
-                  )}
-                </span>
               </div>
 
-              <div className="relative flex items-center justify-center gap-5 py-3 compact:hidden">
-                <span
-                  className={`font-display text-8xl [direction:ltr] font-black italic tabular-nums leading-none transition md:text-9xl ${
-                    won ? `${tone.text} ${tone.glow} scale-110` : 'text-white'
-                  }`}
-                >
-                  {score}
-                </span>
-                {m.rules.setsToWin > 1 && (
-                  <div className="flex flex-col items-center gap-1.5">
-                    {Array.from({ length: m.rules.setsToWin }).map((_, i) => (
-                      <span
-                        key={i}
-                        className={`h-3.5 w-3.5 rounded-full border ${
-                          i < sets ? `${tone.bar} border-transparent shadow-[0_0_10px_currentColor]` : 'border-border bg-white/5'
-                        }`}
-                      />
-                    ))}
-                    <span className="label !text-[8px]">Sets</span>
-                  </div>
-                )}
-              </div>
-
-              <div className="relative mt-0 grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-2 compact:mt-2">
+              <div className="relative mt-4 grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-2 compact:mt-2">
                 {FINISHES.map((f) => (
                   <button
                     key={f.type}
