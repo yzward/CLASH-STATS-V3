@@ -1,4 +1,4 @@
-import { decide, heldFlag } from '@/lib/approve';
+import { decide, heldFlag, link } from '@/lib/approve';
 import { requireApprover } from '@/lib/auth';
 import { HttpError, errorResponse } from '@/lib/http';
 import { HELD_NOTE } from '@/lib/stats';
@@ -16,7 +16,7 @@ export async function GET() {
     const db = adminClient();
     const { data, error } = await db
       .from('matches')
-      .select('id, played_at, score1, score2, sets_won1, sets_won2, sets_to_win, stage, challonge_round, notes, tournament_id, ref_id, tournaments(name, held_at), match_players(player_id, total_points, sets_won, winner, players!match_players_player_id_fkey(display_name))')
+      .select('id, played_at, score1, score2, sets_won1, sets_won2, sets_to_win, stage, challonge_round, notes, tournament_id, ref_id, tournaments(name, held_at, is_ranking_tournament), match_players(player_id, total_points, sets_won, winner, players!match_players_player_id_fkey(display_name))')
       .eq('status', 'logged')
       .ilike('notes', `${HELD_NOTE}%`)
       .order('played_at')
@@ -35,12 +35,12 @@ export async function GET() {
     const { data: refs } = refIds.length ? await db.from('players').select('id, display_name').in('id', refIds) : { data: [] };
     const refName = new Map((refs ?? []).map((r) => [r.id, r.display_name]));
 
-    const groups = new Map<string, { key: string; event: string; date: string; results: unknown[] }>();
+    const groups = new Map<string, { key: string; event: string; date: string; linked: boolean; ranked: boolean; results: unknown[] }>();
     for (const m of rows) {
-      const t = m.tournaments as unknown as { name: string; held_at: string } | null;
+      const t = m.tournaments as unknown as { name: string; held_at: string; is_ranking_tournament: boolean } | null;
       const day = String(m.played_at ?? '').slice(0, 10);
       const key = m.tournament_id ?? `day:${day}`;
-      const g = groups.get(key) ?? groups.set(key, { key, event: t?.name ?? 'No linked event', date: t?.held_at ?? day, results: [] }).get(key)!;
+      const g = groups.get(key) ?? groups.set(key, { key, event: t?.name ?? 'No linked event', date: String(t?.held_at ?? day).slice(0, 10), linked: !!t, ranked: !!t?.is_ranking_tournament, results: [] }).get(key)!;
       const mps = ((m.match_players ?? []) as unknown as MP[]);
       // match_players has no slot column: keep the order the winner/score columns imply.
       const p1 = mps.find((p) => p.total_points === m.score1 && p.sets_won === m.sets_won1) ?? mps[0];
@@ -59,18 +59,30 @@ export async function GET() {
         })),
       });
     }
-    return Response.json({ groups: [...groups.values()].sort((a, b) => b.date.localeCompare(a.date)) });
+    // Tournaments an unlinked batch can be attached to: anything held from a month before to a week after.
+    const from = new Date(Date.now() - 30 * 864e5).toISOString(), to = new Date(Date.now() + 7 * 864e5).toISOString();
+    const { data: ts } = await db.from('tournaments').select('id, name, held_at, is_ranking_tournament')
+      .is('deleted_at', null).gte('held_at', from).lte('held_at', to).order('held_at', { ascending: false }).limit(100);
+    return Response.json({
+      groups: [...groups.values()].sort((a, b) => b.date.localeCompare(a.date)),
+      tournaments: (ts ?? []).map((t) => ({ id: t.id, name: t.name, date: String(t.held_at ?? '').slice(0, 10), ranked: !!t.is_ranking_tournament })),
+    });
   } catch (e) {
     return errorResponse(e);
   }
 }
 
-/** Accept or decline a batch (usually a whole event). */
+/** Accept, decline, or link a batch (usually a whole event) to a tournament. */
 export async function POST(req: Request) {
   try {
     const me = await requireApprover();
-    const { ids, action } = (await req.json()) as { ids?: string[]; action?: string };
-    if (!Array.isArray(ids) || (action !== 'accept' && action !== 'decline')) throw new HttpError(400, 'Send ids and action (accept or decline)');
+    const { ids, action, tournamentId } = (await req.json()) as { ids?: string[]; action?: string; tournamentId?: string };
+    if (!Array.isArray(ids)) throw new HttpError(400, 'Send ids');
+    if (action === 'link') {
+      if (typeof tournamentId !== 'string' || !/^[0-9a-f-]{36}$/i.test(tournamentId)) throw new HttpError(400, 'Pick a tournament');
+      return Response.json(await link(ids.map(String), tournamentId));
+    }
+    if (action !== 'accept' && action !== 'decline') throw new HttpError(400, 'Send action: accept, decline or link');
     return Response.json(await decide(ids.map(String), action, me.name));
   } catch (e) {
     return errorResponse(e);

@@ -41,3 +41,18 @@ export async function decide(ids: string[], action: 'accept' | 'decline', by: st
   }
   return { count: heldIds.length };
 }
+
+/** Post-event: attach held results (usually an offline batch with no bracket) to a CSP tournament before approving. */
+export async function link(ids: string[], tournamentId: string) {
+  if (!ids.length || ids.length > 500) throw new HttpError(400, 'Pick between 1 and 500 results');
+  const db = adminClient();
+  const { data: t } = await db.from('tournaments').select('id').eq('id', tournamentId).is('deleted_at', null).maybeSingle();
+  if (!t) throw new HttpError(404, 'Tournament not found');
+  const { data: rows, error } = await db.from('matches').select('id, status, notes').in('id', ids);
+  if (error) throw error;
+  const heldIds = (rows ?? []).filter(isHeld).map((m) => m.id);
+  if (!heldIds.length) throw new HttpError(404, 'None of those results are waiting for approval');
+  const up = await db.from('matches').update({ tournament_id: tournamentId }).in('id', heldIds);
+  if (up.error) throw up.error;
+  return { count: heldIds.length };
+}

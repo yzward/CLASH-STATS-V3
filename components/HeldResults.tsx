@@ -1,5 +1,5 @@
 'use client';
-import { Check, ChevronDown, FileSpreadsheet, ShieldCheck, X } from 'lucide-react';
+import { Check, ChevronDown, FileSpreadsheet, Link2, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { saveFile, workbook, type WbMatch } from '@/lib/workbook';
 
@@ -14,7 +14,8 @@ interface Held {
   p2: Side;
   points: WbMatch['points'];
 }
-interface Group { key: string; event: string; date: string; results: Held[] }
+interface Group { key: string; event: string; date: string; linked: boolean; ranked: boolean; results: Held[] }
+interface Tourney { id: string; name: string; date: string; ranked: boolean }
 
 const toWb = (g: Group, r: Held): WbMatch => ({
   playedAt: r.playedAt, event: g.event, label: r.label, ref: r.ref, p1: r.p1.name, p2: r.p2.name,
@@ -28,11 +29,14 @@ export function HeldResults() {
   const [busy, setBusy] = useState('');
   const [open, setOpen] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [tourneys, setTourneys] = useState<Tourney[]>([]);
+  const [linking, setLinking] = useState('');
+  const [pick, setPick] = useState('');
 
   const load = () =>
     fetch('/api/results', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { groups: [] }))
-      .then((j) => setGroups(j.groups ?? []))
+      .then((j) => { setGroups(j.groups ?? []); setTourneys(j.tournaments ?? []); })
       .catch(() => {});
 
   useEffect(() => {
@@ -41,10 +45,12 @@ export function HeldResults() {
     return () => clearInterval(t);
   }, []);
 
-  async function act(key: string, ids: string[], action: 'accept' | 'decline') {
+  async function act(key: string, ids: string[], action: 'accept' | 'decline' | 'link', tournamentId?: string) {
     setBusy(key);
-    await fetch('/api/results', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, action }) });
+    await fetch('/api/results', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ids, action, tournamentId }) });
     setConfirm('');
+    setLinking('');
+    setPick('');
     await load();
     setBusy('');
   }
@@ -83,13 +89,35 @@ export function HeldResults() {
                 {open === g.key ? 'Hide' : 'See all'} <ChevronDown size={14} className={`transition ${open === g.key ? 'rotate-180' : ''}`} />
               </button>
             </div>
+            {!g.linked || linking === g.key ? (
+              <div className={`space-y-2 rounded-lg border p-2.5 ${g.linked ? 'border-border' : 'border-yellow-500/30 bg-yellow-500/[0.05]'}`}>
+                {!g.linked && <p className="text-xs text-yellow-200">Not linked to a tournament yet. Link it so these count toward player stats.</p>}
+                <div className="flex gap-2">
+                  <select value={linking === g.key ? pick : ''} onChange={(e) => { setLinking(g.key); setPick(e.target.value); }}
+                    className="field min-w-0 flex-1 !py-2 text-sm">
+                    <option value="">Pick the tournament…</option>
+                    {tourneys.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name} · {t.date}{t.ranked ? '' : ' · not ranked'}</option>
+                    ))}
+                  </select>
+                  <button disabled={!pick || linking !== g.key || busy === g.key} onClick={() => act(g.key, ids, 'link', pick)}
+                    className="btn btn-primary shrink-0 !px-3 !py-2"><Link2 size={14} /> Link</button>
+                  {g.linked && <button onClick={() => { setLinking(''); setPick(''); }} className="btn btn-ghost shrink-0 !px-3 !py-2">Cancel</button>}
+                </div>
+              </div>
+            ) : (
+              <p className="label">
+                {g.ranked ? 'Ranking event' : <span className="text-yellow-300">Not a ranking event, so these won&apos;t count toward stats</span>}
+                {' · '}<button onClick={() => { setLinking(g.key); setPick(''); }} className="underline hover:text-white">change event</button>
+              </p>
+            )}
             <div className="flex gap-2">
               <button onClick={() => saveFile(`clash-results-${stamp}.xlsx`, workbook(g.results.map((r) => toWb(g, r))))}
                 className="btn btn-ghost !px-3 !py-2"><FileSpreadsheet size={14} /> Excel</button>
               {confirm === g.key ? (
                 <>
                   <button disabled={busy === g.key} onClick={() => act(g.key, ids, 'accept')} className="btn btn-gold flex-1 !py-2">
-                    {busy === g.key ? 'Saving…' : `Yes, approve ${ids.length}`}
+                    {busy === g.key ? 'Saving…' : g.linked ? `Yes, approve ${ids.length}` : `Approve ${ids.length} without stats`}
                   </button>
                   <button onClick={() => setConfirm('')} className="btn btn-ghost !px-3 !py-2">Cancel</button>
                 </>

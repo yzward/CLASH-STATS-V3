@@ -98,8 +98,8 @@ export default function Board() {
         <PageHeader back="/" backLabel="Home" title="Refs only" right={<AuthBar me={me} />} />
         <p className="card p-5 text-sm text-muted">
           Online brackets are for refs and organisers.{' '}
-          {me.ref ? `Your account (${me.ref.role}) can't score.` : 'Sign in with a ref account,'} or{' '}
-          <Link href={`/ref?next=${encodeURIComponent(`/e/${encodeURIComponent(raw)}`)}`} className="font-semibold text-accent">ask for temp or remote ref access</Link>.
+          {me.ref ? `Your account (${me.ref.role}) can't score.` : null}{' '}
+          <Link href={`/ref?next=${encodeURIComponent(`/e/${encodeURIComponent(raw)}`)}`} className="font-semibold text-accent">{me.ref ? 'Ask an organiser for ref access' : 'Sign in with your username'}</Link>.
         </p>
       </main>
     );
@@ -205,7 +205,7 @@ export default function Board() {
 
       {me && !canWrite && (
         <p className="card p-4 text-sm text-muted">
-          {me.ref ? `View only: your account is "${me.ref.role}", not a ref.` : <>View only. Sign in with a ref account, or <Link href={`/ref?next=${encodeURIComponent(`/e/${encodeURIComponent(ev.key)}`)}`} className="font-semibold text-accent">ask for temp ref access</Link>.</>}{' '}
+          {me.ref ? `View only: your account is "${me.ref.role}", not a ref.` : <>View only. <Link href={`/ref?next=${encodeURIComponent(`/e/${encodeURIComponent(ev.key)}`)}`} className="font-semibold text-accent">Sign in with your username</Link> to ref.</>}{' '}
           No wifi or no account? Use the <Link href="/offline" className="font-semibold text-accent">offline scorer</Link>.
         </p>
       )}

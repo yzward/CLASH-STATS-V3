@@ -3,12 +3,13 @@ import { CheckCircle2, Clock, UserCheck, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
+import { StaffSignIn } from '@/components/AuthBar';
 import { PageHeader } from '@/components/ui';
 
 
 type Status = { status: 'pending' | 'approved' | 'denied' | 'expired' | null; name?: string; remote?: boolean };
 
-/** Temp / remote ref access: type your name, an organiser approves it on their device. */
+/** Sign in: type your CSP username (or just a name as a temp ref), an organiser approves it on their device. */
 export default function RefAccessPage() {
   return <Suspense><RefAccess /></Suspense>;
 }
@@ -55,7 +56,7 @@ function RefAccess() {
 
   return (
     <main className="mx-auto max-w-lg space-y-6 p-5 pt-6">
-      <PageHeader back={safeNext} title="Ref access" subtitle="No account needed. An organiser approves you for today." />
+      <PageHeader back={safeNext} title="Sign in" subtitle="Type your username. An organiser accepts you on their device." />
 
       {!s ? (
         <p className="label">…</p>
@@ -89,27 +90,27 @@ function RefAccess() {
           <div className="flex items-center gap-3">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/15 text-accent"><UserCheck size={20} /></span>
             <div>
-              <h2 className="text-lg font-black italic">Ref for the day</h2>
-              <p className="text-xs text-muted">Pick one, then an organiser accepts you.</p>
+              <h2 className="text-lg font-black italic">{remote ? 'Your CSP username' : 'Temp ref'}</h2>
+              <p className="text-xs text-muted">{remote ? 'Same username as play.clash. Good for today on this device.' : 'No account. Just your name, for today on this device.'}</p>
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            {([[true, 'Remote ref', 'I have a CSP account'], [false, 'Temp ref', 'No account']] as const).map(([v, t, d]) => (
-              <button key={t} type="button" onClick={() => { setRemote(v); setErr(''); }}
-                className={`rounded-xl border p-3 text-left transition ${remote === v ? 'border-primary bg-primary/10' : 'border-border bg-raised hover:border-primary/40'}`}>
-                <span className="block text-sm font-black italic">{t}</span>
-                <span className="block text-[11px] text-muted">{d}</span>
-              </button>
-            ))}
-          </div>
           <form onSubmit={request} className="space-y-2">
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={remote ? 'Your CSP username' : 'Your name'} required minLength={2} maxLength={40}
-              autoComplete="off" autoCapitalize="none" className="field" />
-            <button disabled={busy} className="btn btn-primary w-full py-3.5">{busy ? 'Sending…' : `Request ${remote ? 'remote' : 'temp'} ref access`}</button>
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={remote ? 'Username' : 'Your name'} required minLength={2} maxLength={40}
+              autoComplete={remote ? 'username' : 'off'} autoCapitalize="none" className="field" />
+            <button disabled={busy} className="btn btn-primary w-full py-3.5">{busy ? 'Sending…' : remote ? 'Sign in' : 'Ask for temp ref access'}</button>
             {err && <p className="text-sm text-red-300">{err}</p>}
           </form>
+          <button type="button" onClick={() => { setRemote(!remote); setErr(''); }} className="label w-full text-center hover:text-white">
+            {remote ? 'No account? Ref as a temp ref' : 'Have an account? Use your username'}
+          </button>
         </section>
       )}
+      {!s?.status || s.status === 'denied' || s.status === 'expired' ? (
+        <section className="space-y-2 rounded-xl border border-border p-4">
+          <p className="text-xs text-muted">Organisers and admins: sign in fully to approve refs and results.</p>
+          <StaffSignIn next={safeNext} />
+        </section>
+      ) : null}
     </main>
   );
 }

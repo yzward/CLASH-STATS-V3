@@ -53,10 +53,6 @@ export function useMe() {
 
 export function AuthBar({ me }: { me: Me | null }) {
   const path = usePathname();
-  const [busy, setBusy] = useState(false);
-  const [emailMode, setEmailMode] = useState(false);
-  const [email, setEmail] = useState('');
-  const [sent, setSent] = useState('');
   if (!me) return <span className="label">…</span>;
 
   if (me.ref)
@@ -79,6 +75,20 @@ export function AuthBar({ me }: { me: Me | null }) {
       </div>
     );
 
+  return (
+    <Link href={`/ref?next=${encodeURIComponent(path)}`} className="btn btn-primary !rounded-full !px-4 !py-1.5 whitespace-nowrap text-xs">
+      Sign in
+    </Link>
+  );
+}
+
+/** Full sign-in (Discord or email link) for organisers and admins: a username pass can't approve. */
+export function StaffSignIn({ next }: { next: string }) {
+  const [busy, setBusy] = useState(false);
+  const [emailMode, setEmailMode] = useState(false);
+  const [email, setEmail] = useState('');
+  const [sent, setSent] = useState('');
+  const path = next;
   const redirectTo = () => `${location.origin}/auth/callback?next=${encodeURIComponent(path)}`;
   if (emailMode)
     return (
@@ -109,16 +119,15 @@ export function AuthBar({ me }: { me: Me | null }) {
     <div className="flex items-center gap-2 text-xs">
       <button
         disabled={busy}
-        className="btn btn-primary !rounded-full !px-3 !py-1.5 whitespace-nowrap"
+        className="btn btn-ghost !rounded-full !px-3 !py-1.5 whitespace-nowrap"
         onClick={async () => {
           setBusy(true);
           await browserClient().auth.signInWithOAuth({ provider: 'discord', options: { redirectTo: redirectTo() } });
         }}
       >
-        Sign in<span className="hidden sm:inline"> with Discord</span>
+        Discord
       </button>
       <button className="label whitespace-nowrap hover:text-white" onClick={() => setEmailMode(true)}>or email</button>
-      <Link href={`/ref?next=${encodeURIComponent(path)}`} className="label whitespace-nowrap hover:text-white">· temp ref</Link>
     </div>
   );
 }

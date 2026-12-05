@@ -78,8 +78,8 @@ export default function Home() {
           </>
         ) : (
           <p className="text-sm text-muted">
-            For refs and organisers. {me?.ref ? `Your account (${me.ref.role}) can't score online.` : 'Sign in above, or'}{' '}
-            <Link href="/ref" className="font-semibold text-accent">{me?.ref ? 'Ask for temp or remote ref access' : 'ask for temp or remote ref access'}</Link>.
+            For refs and organisers. {me?.ref ? `Your account (${me.ref.role}) can't score online.` : null}{' '}
+            <Link href="/ref" className="font-semibold text-accent">{me?.ref ? 'Ask an organiser for ref access' : 'Sign in with your username'}</Link>.
           </p>
         )}
       </section>
