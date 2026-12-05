@@ -199,12 +199,12 @@ export function Scorer({
             {needsPlayers ? (
               <div className="w-full space-y-2 rounded-xl border border-yellow-500/30 bg-yellow-500/[0.06] p-3">
                 <p className="text-sm font-black italic">Do you accept this result?</p>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {sides.map((p) => {
+                <div className="grid gap-2 sm:grid-cols-2 sm:gap-4">
+                  {sides.map((p, i) => {
                     const v = p === 1 ? so?.p1 : so?.p2;
                     const set = (ok: boolean) => onChange({ ...m, signOff: { ...so!, [p === 1 ? 'p1' : 'p2']: ok } });
                     return (
-                      <div key={p} className="flex items-center gap-2">
+                      <div key={p} className={`flex items-center gap-2 ${i === 1 ? 'border-t border-yellow-500/25 pt-2 sm:border-l sm:border-t-0 sm:pl-4 sm:pt-0' : ''}`}>
                         <span className={`min-w-0 flex-1 truncate font-bold ${TONE[p].text}`}>{names[p]}</span>
                         <button onClick={() => set(true)} className={`btn !px-4 !py-2.5 ${v === true ? 'bg-green-500 text-black' : 'btn-ghost'}`}><Check size={16} /> Yes</button>
                         <button onClick={() => set(false)} className={`btn !px-4 !py-2.5 ${v === false ? 'bg-red-500 text-white' : 'btn-ghost'}`}><X size={16} /> No</button>
