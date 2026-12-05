@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
 import { postJson } from '@/lib/client';
 import { PageHeader, Pill, SectionTitle } from '@/components/ui';
-import { Download, FileSpreadsheet, Sparkles } from 'lucide-react';
+import { Clock, Download, FileSpreadsheet, Sparkles } from 'lucide-react';
 import { fromDevice, saveFile, workbook } from '@/lib/workbook';
 import { download, finishesCsv, matchesCsv } from '@/lib/csv';
 import { tally, scoresCsv } from '@/lib/scoring';
@@ -122,7 +122,7 @@ export default function Sync() {
   return (
     <main className="mx-auto max-w-4xl space-y-6 p-5 pb-16">
       <PageHeader back="/" backLabel="Home" title="Sync & export" right={<AuthBar me={me} />}
-        subtitle="Match what was scored on this device to the event, check it, then save the stats." />
+        subtitle="Match what was scored on this device to the event, check it, then send it for approval." />
 
       {me?.canExport && <div className="flex flex-wrap gap-2">
         <button disabled={!list.length} onClick={() => saveFile(`clash-results-${stamp}.xlsx`, workbook(list.map(fromDevice)))}
@@ -181,7 +181,7 @@ export default function Sync() {
           <div className="card flex flex-wrap items-center gap-2 p-4 text-sm">
             <span className="font-display text-lg font-black italic">{proposal.event?.name ?? 'No bracket'}</span>
             <span className="text-xs text-muted">
-              {proposal.aiUsed ? 'Names and matches suggested by AI. Check anything not marked exact.' : 'Exact name matches only (AI not used).'}
+              {proposal.aiUsed ? 'Matched by names, times and AI. Check anything not marked exact.' : 'Matched by names and times. Check anything not marked exact.'}
             </span>
             <button onClick={() => setProposal(null)} className="btn btn-ghost ml-auto !py-1.5">Back</button>
           </div>
@@ -201,7 +201,7 @@ export default function Sync() {
                   </span>
                   <span className="ml-auto"><Pill tone={CONF[it.confidence]}>{it.confidence}</Pill></span>
                 </div>
-                {it.reason && it.confidence !== 'exact' && <p className="flex items-center gap-1.5 text-xs text-muted"><Sparkles size={12} className="text-accent" /> {it.reason}</p>}
+                {it.reason && it.confidence !== 'exact' && <p className="flex items-center gap-1.5 text-xs text-muted">{/ min (after|before)/.test(it.reason) ? <Clock size={12} className="text-accent" /> : <Sparkles size={12} className="text-accent" />} {it.reason}</p>}
                 {it.warning && <p className="text-xs text-amber-400">⚠ {it.warning}</p>}
                 {proposal.event && (
                   <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -209,7 +209,7 @@ export default function Sync() {
                       const id = e.target.value || null;
                       const x = proposal.eventMatches.find((y) => y.id === id);
                       set(it.localId, { eventMatchId: id, pushResult: Boolean(x && x.state === 'open' && !m.pushed) });
-                    }} className="field min-w-0 flex-1 !py-2">
+                    }} className="field min-w-0 flex-1 basis-full !py-2 sm:basis-auto">
                       <option value="">Not a bracket match (stats only)</option>
                       {proposal.eventMatches.map((x) => (
                         <option key={x.id} value={x.id}>{x.label}{x.state === 'complete' ? ' (reported)' : ''}</option>
@@ -247,7 +247,7 @@ export default function Sync() {
           {err && <p className="text-sm text-red-400">{err}</p>}
           <button disabled={!!busy || !items.some((i) => i.p1PlayerId && i.p2PlayerId)} onClick={commit}
             className="btn btn-gold w-full py-3.5">
-            {busy || `Save stats for ${items.filter((i) => i.p1PlayerId && i.p2PlayerId).length} match(es)`}
+            {busy || `Send ${items.filter((i) => i.p1PlayerId && i.p2PlayerId).length} for approval`}
           </button>
           {items.some((i) => !i.p1PlayerId || !i.p2PlayerId) && (
             <p className="text-center text-xs text-muted">Matches without both players picked are skipped and stay on this device.</p>
