@@ -24,7 +24,12 @@ export interface ScoreEvent {
   player: 1 | 2;
   type: PointType;
   at: number;
+  /** Why a warning/penalty was given (optional). */
+  reason?: string;
 }
+
+/** Quick picks for warning/penalty reasons. "Other" is allowed too. */
+export const FOUL_REASONS = ['Mislaunch', 'Launch timing', 'Launch position', 'Delay of game', 'Other'] as const;
 
 export interface MatchRules {
   pointCap: number; // points to win a set
