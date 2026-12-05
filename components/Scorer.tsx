@@ -1,6 +1,6 @@
 'use client';
-import { ArrowLeftRight, FlipVertical2, Redo2, Undo2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { ArrowLeftRight, Redo2, Undo2 } from 'lucide-react';
+import { useMemo } from 'react';
 import { POINTS, SHORT, scoresCsv, tally, type PointType, type Tally } from '@/lib/scoring';
 import type { LocalMatch } from '@/lib/store';
 
@@ -42,13 +42,6 @@ export function Scorer({
   header: React.ReactNode;
   finishPanel: (t: Tally, csv: string) => React.ReactNode;
 }) {
-  // Head to head: on an upright phone lying flat between the players, the top card faces the far player.
-  const [h2h, setH2h] = useState(true);
-  useEffect(() => setH2h(localStorage.getItem('clash-ref:h2h') !== 'off'), []);
-  const toggleH2h = () => {
-    localStorage.setItem('clash-ref:h2h', h2h ? 'off' : 'on');
-    setH2h(!h2h);
-  };
   const t = useMemo(() => tally(m.events, m.rules), [m.events, m.rules]);
   const names = { 1: m.p1Name, 2: m.p2Name } as const;
   const sides: [1 | 2, 1 | 2] = m.swapped ? [2, 1] : [1, 2];
@@ -80,7 +73,7 @@ export function Scorer({
           return (
             <section
               key={p}
-              className={`relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card bg-gradient-to-b ${tone.tint} to-transparent p-4 compact:rounded-2xl compact:p-2.5 transition ${h2h && idx === 0 ? 'upright:rotate-180' : ''} ${
+              className={`relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card bg-gradient-to-b ${tone.tint} to-transparent p-4 compact:rounded-2xl compact:p-2.5 transition ${
                 won ? `ring-4 ${tone.ring}` : ''
               }`}
             >
@@ -184,9 +177,6 @@ export function Scorer({
           </button>
           <button onClick={() => onChange({ ...m, swapped: !m.swapped })} className="btn btn-ghost max-sm:px-3">
             <ArrowLeftRight size={16} /> <span className="max-sm:hidden">Swap</span>
-          </button>
-          <button onClick={toggleH2h} title="Flip the top player to face the far side" className={`btn hidden px-3 upright:inline-flex ${h2h ? 'border border-primary/40 bg-primary/15 text-accent' : 'btn-ghost'}`}>
-            <FlipVertical2 size={16} />
           </button>
           {m.rules.setsToWin > 1 && <span className="label ml-1">Set {setNo}</span>}
           <div className="ml-auto flex min-w-0 justify-end gap-1.5 overflow-hidden">

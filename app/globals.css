@@ -11,8 +11,6 @@
   }
 }
 @custom-variant short (@media (max-height: 500px));
-/* phone held upright or lying flat between the players */
-@custom-variant upright (@media (max-width: 767px) and (min-height: 501px));
 
 @theme {
   --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
