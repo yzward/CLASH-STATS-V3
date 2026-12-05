@@ -82,10 +82,10 @@ export function Scorer({
                 {score}
               </span>
 
-              {/* head to head: [score] Name || Name [score], mirrored when the cards sit side by side */}
+              {/* side by side: [score] Name || Name [score]; stacked on a phone: Name [score] */}
               <div className={`relative flex items-center gap-3 compact:gap-2.5 ${idx === 1 ? 'md:[direction:rtl] short:[direction:rtl]' : ''}`}>
                 <span
-                  className={`flex shrink-0 items-start font-display text-6xl font-black italic tabular-nums leading-none [direction:ltr] md:text-8xl compact:text-6xl ${
+                  className={`flex shrink-0 items-start font-display text-6xl max-md:order-last short:order-none font-black italic tabular-nums leading-none [direction:ltr] md:text-8xl compact:text-6xl ${
                     won ? `${tone.text} ${tone.glow}` : 'text-white'
                   }`}
                 >
