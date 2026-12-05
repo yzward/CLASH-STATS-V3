@@ -15,7 +15,7 @@ export default function RefAccessPage() {
 
 function RefAccess() {
   const next = useSearchParams().get('next') || '/';
-  const safeNext = next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  const safeNext = /^\/(?![/\\])/.test(next) ? next : '/';
   const [s, setS] = useState<Status | null>(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);

@@ -16,6 +16,15 @@ export async function POST(req: Request) {
     const name = String(body.name ?? '').trim().replace(/\s+/g, ' ');
     if (name.length < 2 || name.length > 40) throw new HttpError(400, body.remote ? 'Enter your CSP username' : 'Enter your name (2 to 40 characters)');
     const db = adminClient();
+    // Spam guard: one live request per device, and a cap on how many can wait at once.
+    const existing = (await cookies()).get(PASS_COOKIE)?.value;
+    if (existing && /^[0-9a-f-]{36}$/i.test(existing)) {
+      const { data: mine } = await db.from('temp_ref_requests').select('status, name, is_remote').eq('session_token', existing).maybeSingle();
+      if (mine?.status === 'pending') return Response.json({ status: mine.status, name: mine.name, remote: mine.is_remote });
+    }
+    const { count } = await db.from('temp_ref_requests').select('id', { count: 'exact', head: true })
+      .eq('status', 'pending').gte('created_at', new Date(Date.now() - 3600_000).toISOString());
+    if ((count ?? 0) >= 30) throw new HttpError(429, 'Too many ref requests waiting. Ask an organiser to clear them, then try again.');
     // Remote ref: an existing CSP player logging in on the day by username, without their password/Discord.
     let linked: { id: string; display_name: string } | null = null;
     if (body.remote) {
