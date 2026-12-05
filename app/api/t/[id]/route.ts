@@ -1,13 +1,12 @@
-import { ChallongeError, getEvent, parseTournamentId } from '@/lib/challonge';
+import { errorResponse } from '@/lib/http';
+import { getEvent } from '@/lib/providers';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const id = parseTournamentId((await ctx.params).id);
-    return Response.json(await getEvent(id));
+    return Response.json(await getEvent((await ctx.params).id));
   } catch (e) {
-    const status = e instanceof ChallongeError ? e.status : 500;
-    return Response.json({ error: (e as Error).message }, { status });
+    return errorResponse(e);
   }
 }

@@ -1,71 +1,40 @@
 'use client';
-import type { EventData, EventMatch, ReportAction } from './types';
+import type { EventData, EventMatch } from './types';
 import type { MatchRules, ScoreEvent } from './scoring';
 
-const PIN_KEY = 'clash-ref:pin';
-
-export const getPin = () => (typeof window === 'undefined' ? '' : localStorage.getItem(PIN_KEY) ?? '');
-export const setPin = (pin: string) => localStorage.setItem(PIN_KEY, pin);
-export const clearPin = () => localStorage.removeItem(PIN_KEY);
-
-export async function checkPin(pin: string): Promise<boolean> {
-  const res = await fetch('/api/pin', { method: 'POST', headers: { 'x-event-pin': pin } });
-  return res.ok;
-}
-
-export async function fetchEvent(id: string): Promise<EventData> {
-  const res = await fetch(`/api/t/${encodeURIComponent(id)}`, { cache: 'no-store' });
-  const j = await res.json();
+async function json<T>(res: Response): Promise<T> {
+  const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error ?? `Error ${res.status}`);
-  return j;
+  return j as T;
 }
 
-export async function matchAction(id: string, mid: number, body: ReportAction): Promise<void> {
-  const res = await fetch(`/api/t/${encodeURIComponent(id)}/m/${mid}`, {
+export const fetchEvent = (key: string) =>
+  fetch(`/api/t/${encodeURIComponent(key)}`, { cache: 'no-store' }).then((r) => json<EventData>(r));
+
+export const matchAction = (key: string, mid: string, action: 'claim' | 'release' | 'reopen') =>
+  fetch(`/api/t/${encodeURIComponent(key)}/m/${encodeURIComponent(mid)}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-event-pin': getPin() },
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action }),
+  }).then((r) => json<{ ok: true }>(r));
+
+export interface SubmitResult {
+  ok: true;
+  csv: string;
+  stats: { status: 'saved' | 'already_saved' | 'needs_sync'; matchId?: string; reason?: string };
+}
+
+export const submitMatch = (key: string, mid: string, body: { events: ScoreEvent[]; rules: MatchRules; startedAt: string }) =>
+  fetch(`/api/t/${encodeURIComponent(key)}/m/${encodeURIComponent(mid)}/submit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  if (!res.ok) {
-    const j = await res.json().catch(() => ({}));
-    if (res.status === 401) clearPin();
-    throw new Error(j.error ?? `Error ${res.status}`);
-  }
+  }).then((r) => json<SubmitResult>(r));
+
+export function postJson<T>(url: string, body: unknown) {
+  return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then((r) =>
+    json<T>(r),
+  );
 }
 
-export const DEFAULT_RULES: MatchRules = { pointCap: 4, setsToWin: 1 };
-
-export function getRules(eventId: string): MatchRules {
-  try {
-    return { ...DEFAULT_RULES, ...JSON.parse(localStorage.getItem(`clash-ref:rules:${eventId}`) ?? '{}') };
-  } catch {
-    return DEFAULT_RULES;
-  }
-}
-export const saveRules = (eventId: string, r: MatchRules) =>
-  localStorage.setItem(`clash-ref:rules:${eventId}`, JSON.stringify(r));
-
-export interface SavedMatch {
-  events: ScoreEvent[];
-  redo: ScoreEvent[];
-  rules: MatchRules;
-  swapped: boolean;
-}
-const matchKey = (eventId: string, mid: number) => `clash-ref:match:${eventId}:${mid}`;
-export function loadMatch(eventId: string, mid: number): SavedMatch | null {
-  try {
-    const raw = localStorage.getItem(matchKey(eventId, mid));
-    return raw ? JSON.parse(raw) : null;
-  } catch {
-    return null;
-  }
-}
-export const saveMatch = (eventId: string, mid: number, m: SavedMatch) =>
-  localStorage.setItem(matchKey(eventId, mid), JSON.stringify(m));
-export const clearMatch = (eventId: string, mid: number) => localStorage.removeItem(matchKey(eventId, mid));
-
-export function roundLabel(m: EventMatch): string {
-  if (m.isGroup) return `Group R${m.round}`;
-  if (m.round < 0) return `Losers R${-m.round}`;
-  return `R${m.round}`;
-}
+export const roundLabel = (m: EventMatch) => m.stage;

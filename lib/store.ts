@@ -1,0 +1,84 @@
+'use client';
+import type { MatchRules, ScoreEvent } from './scoring';
+
+/** Every match scored on this device, online or offline. Lives in localStorage so it survives no wifi and refreshes. */
+export interface LocalMatch {
+  localId: string;
+  mode: 'online' | 'offline';
+  eventKey?: string;
+  eventName?: string;
+  matchId?: string;
+  label: string;
+  p1Name: string;
+  p2Name: string;
+  refName: string;
+  rules: MatchRules;
+  events: ScoreEvent[];
+  redo: ScoreEvent[];
+  swapped: boolean;
+  startedAt: string;
+  finishedAt: string | null;
+  /** Result sent to Challonge / Clash Engine. */
+  pushed: boolean;
+  /** Stats written to CSP. */
+  statsSaved: boolean;
+  note?: string;
+}
+
+const KEY = 'clash-ref:log';
+const listeners = new Set<() => void>();
+
+export function allMatches(): LocalMatch[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    return JSON.parse(localStorage.getItem(KEY) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+
+function write(list: LocalMatch[]) {
+  localStorage.setItem(KEY, JSON.stringify(list));
+  listeners.forEach((l) => l());
+}
+
+export const getMatch = (id: string) => allMatches().find((m) => m.localId === id) ?? null;
+
+export function putMatch(m: LocalMatch) {
+  const list = allMatches();
+  const i = list.findIndex((x) => x.localId === m.localId);
+  if (i >= 0) list[i] = m;
+  else list.unshift(m);
+  write(list);
+}
+
+export function removeMatch(id: string) {
+  write(allMatches().filter((m) => m.localId !== id));
+}
+
+export function onStoreChange(fn: () => void) {
+  listeners.add(fn);
+  const storage = (e: StorageEvent) => e.key === KEY && fn();
+  window.addEventListener('storage', storage);
+  return () => {
+    listeners.delete(fn);
+    window.removeEventListener('storage', storage);
+  };
+}
+
+export const onlineId = (eventKey: string, matchId: string) => `${eventKey}|${matchId}`;
+
+export const getRefName = () => (typeof window === 'undefined' ? '' : localStorage.getItem('clash-ref:name') ?? '');
+export const setRefName = (n: string) => localStorage.setItem('clash-ref:name', n);
+
+export const DEFAULT_RULES: MatchRules = { pointCap: 5, setsToWin: 1 };
+
+export function getDeviceRules(scope = 'default'): MatchRules {
+  try {
+    return { ...DEFAULT_RULES, ...JSON.parse(localStorage.getItem(`clash-ref:rules:${scope}`) ?? '{}') };
+  } catch {
+    return DEFAULT_RULES;
+  }
+}
+export const saveDeviceRules = (scope: string, r: MatchRules) =>
+  localStorage.setItem(`clash-ref:rules:${scope}`, JSON.stringify(r));

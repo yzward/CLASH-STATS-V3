@@ -1,30 +1,58 @@
 export type MatchState = 'pending' | 'open' | 'complete';
+export type Source = 'challonge' | 'engine';
+
+export interface Side {
+  /** Provider participant id (Challonge participant / engine bracket_participants.id), as a string. */
+  id: string;
+  name: string;
+  /** CSP players.id when the provider knows it (engine) or we resolved it. */
+  playerId?: string | null;
+}
 
 export interface EventMatch {
-  id: number;
+  id: string;
   identifier: string;
   round: number;
+  stage: string;
   order: number | null;
   state: MatchState;
   underway: boolean;
-  p1: { id: number; name: string } | null;
-  p2: { id: number; name: string } | null;
-  winnerId: number | null;
+  p1: Side | null;
+  p2: Side | null;
+  winnerSide: 1 | 2 | null;
   scores: string;
-  isGroup: boolean;
+  startedAt: string | null;
+  completedAt: string | null;
+}
+
+export interface EventRules {
+  pointCap: number | null;
+  setsToWin: number | null;
 }
 
 export interface EventData {
-  id: string;
+  /** Canonical key used in URLs: "<slug>" for Challonge, "e:<uuid>" for Clash Engine. */
+  key: string;
+  source: Source;
+  sourceId: string;
   name: string;
   type: string;
   state: string;
+  canClaim: boolean;
+  canReopen: boolean;
+  rules: EventRules;
   matches: EventMatch[];
   fetchedAt: string;
 }
 
-export type ReportAction =
-  | { action: 'claim' }
-  | { action: 'release' }
-  | { action: 'reopen' }
-  | { action: 'report'; csv: string; winner: 1 | 2 };
+export interface ReportInput {
+  winner: 1 | 2;
+  /** Sets won, or points for single-set matches. */
+  score1: number;
+  score2: number;
+  csv: string;
+  /** Points per player across the match (for the engine). */
+  points1: number;
+  points2: number;
+  setsToWin: number;
+}

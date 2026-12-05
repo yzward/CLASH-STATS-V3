@@ -99,3 +99,32 @@ export function scoresCsv(t: Tally, rules: MatchRules): { score1: number; score2
     .join(',');
   return { score1: t.sets1, score2: t.sets2, csv };
 }
+
+/** Each event with the set it happened in (events after the match ended are dropped). */
+export function withSets(events: ScoreEvent[], rules: MatchRules): (ScoreEvent & { set: number })[] {
+  const out: (ScoreEvent & { set: number })[] = [];
+  for (let i = 0; i < events.length; i++) {
+    const before = tally(events.slice(0, i), rules);
+    if (before.finished) break;
+    out.push({ ...events[i], set: before.setScores.length + 1 });
+  }
+  return out;
+}
+
+/** Total points each player earned across the match (penalties credited to the opponent). */
+export function totalPoints(t: Tally): [number, number] {
+  const sum = (p: 1 | 2) => {
+    const o = p === 1 ? 2 : 1;
+    const f = t.finishes[p];
+    return f.Xtreme * 3 + f.Over * 2 + f.Burst * 2 + f.Spin + t.finishes[o].Penalty;
+  };
+  return [sum(1), sum(2)];
+}
+
+export function reportFor(events: ScoreEvent[], rules: MatchRules) {
+  const t = tally(events, rules);
+  if (!t.finished || !t.winner) return null;
+  const s = scoresCsv(t, rules);
+  const [points1, points2] = totalPoints(t);
+  return { winner: t.winner, score1: s.score1, score2: s.score2, csv: s.csv, points1, points2, setsToWin: rules.setsToWin, tally: t };
+}

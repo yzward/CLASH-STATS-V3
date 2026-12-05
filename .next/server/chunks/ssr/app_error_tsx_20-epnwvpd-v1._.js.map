@@ -1,7 +1,0 @@
-{
-  "version": 3,
-  "sources": [],
-  "sections": [
-    {"offset": {"line": 0, "column": 39}, "map": {"version":3,"sources":["../../../../app/error.tsx"],"sourcesContent":["'use client';\n\nexport default function Error({ error, reset }: { error: Error; reset: () => void }) {\n  return (\n    <main className=\"p-6 max-w-md mx-auto space-y-4\">\n      <h2 className=\"text-xl font-bold\">Something went wrong</h2>\n      <p className=\"text-zinc-400 text-sm\">{error.message}</p>\n      <button className=\"rounded-lg bg-zinc-800 px-4 py-2\" onClick={reset}>Try again</button>\n    </main>\n  );\n}\n"],"names":["Error","error","reset","className","message","onClick"],"mappings":"kCAEe,SAASA,AAAM,OAAEC,CAAK,OAAEC,CAAK,CAAuC,EACjF,MACE,CAAA,EAAA,EAAA,IAAA,EAAC,OAAA,CAAKC,UAAU,2CACd,CAAA,EAAA,EAAA,GAAA,EAAC,KAAA,CAAGA,UAAU,6BAAoB,yBAClC,CAAA,EAAA,EAAA,GAAA,EAAC,IAAA,CAAEA,UAAU,iCAAyBF,EAAMG,OAAO,GACnD,CAAA,EAAA,EAAA,GAAA,EAAC,SAAA,CAAOD,UAAU,mCAAmCE,QAASH,WAAO,gBAG3E"}},
-    {"offset": {"line": 0, "column": 433}, "map": {"version":3,"sources":[],"names":[],"mappings":"A"}}]
-}
