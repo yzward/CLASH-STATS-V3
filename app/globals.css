@@ -1,6 +1,17 @@
 @import "tailwindcss";
 
 /* Clash Stats Pro V3 look: black, deep card greys, Clash purple, Tourney display type. */
+/* phones: portrait (narrow) or landscape (short) */
+@custom-variant compact {
+  @media (max-width: 767px) {
+    @slot;
+  }
+  @media (max-height: 500px) {
+    @slot;
+  }
+}
+@custom-variant short (@media (max-height: 500px));
+
 @theme {
   --font-sans: var(--font-poppins), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-tourney), var(--font-poppins), sans-serif;

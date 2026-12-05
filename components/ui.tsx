@@ -42,7 +42,7 @@ export function PageHeader({
 export function SectionTitle({ children, count, right }: { children: React.ReactNode; count?: number; right?: React.ReactNode }) {
   return (
     <div className="flex items-center gap-2">
-      <h2 className="label">{children}</h2>
+      <h2 className="label whitespace-nowrap">{children}</h2>
       {count !== undefined && (
         <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-black text-accent">{count}</span>
       )}

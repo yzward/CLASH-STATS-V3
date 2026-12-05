@@ -221,7 +221,7 @@ function Card({ m, children, done }: { m: EventMatch; children?: React.ReactNode
     <span className={`truncate ${done ? (m.winnerSide === side ? 'font-black text-white' : 'text-zinc-500') : 'font-bold'}`}>{p?.name ?? 'TBD'}</span>
   );
   return (
-    <div className={`card flex items-center gap-3 px-4 py-3 ${m.underway && !done ? 'border-primary/40 bg-primary/5' : ''}`}>
+    <div className={`card flex flex-wrap items-center gap-3 px-4 py-3 ${m.underway && !done ? 'border-primary/40 bg-primary/5' : ''}`}>
       <div className="w-20 shrink-0">
         <div className="font-display text-lg font-black italic leading-none">{m.identifier || '–'}</div>
         <div className="label mt-1 !text-[9px] leading-tight">{m.stage}</div>
@@ -232,7 +232,7 @@ function Card({ m, children, done }: { m: EventMatch; children?: React.ReactNode
         {name(m.p2, 2)}
         {done && m.scores && <span className="font-mono text-xs text-muted sm:ml-2">{m.scores}</span>}
       </div>
-      <div className="flex shrink-0 gap-2">{children}</div>
+      {children && <div className="flex shrink-0 gap-2 max-sm:w-full max-sm:[&>*]:flex-1">{children}</div>}
     </div>
   );
 }

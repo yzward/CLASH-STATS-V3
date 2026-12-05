@@ -59,10 +59,10 @@ export function Scorer({
   const redo = () => m.redo.length && onChange({ ...m, events: [...m.events, m.redo[0]], redo: m.redo.slice(1) });
 
   return (
-    <main className="flex min-h-dvh flex-col select-none md:h-dvh">
+    <main className="flex h-dvh flex-col overflow-hidden select-none">
       {header}
 
-      <div className={`grid flex-1 grid-cols-1 gap-3 px-3 pb-3 md:min-h-0 md:grid-cols-2 ${t.finished ? 'pb-44' : ''}`}>
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-2 gap-2 px-2 pb-2 md:grid-cols-2 md:grid-rows-1 md:gap-3 md:px-3 md:pb-3 short:grid-cols-2 short:grid-rows-1">
         {sides.map((p) => {
           const tone = TONE[p];
           const score = p === 1 ? t.s1 : t.s2;
@@ -72,7 +72,7 @@ export function Scorer({
           return (
             <section
               key={p}
-              className={`relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card bg-gradient-to-b ${tone.tint} to-transparent p-4 transition ${
+              className={`relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card bg-gradient-to-b ${tone.tint} to-transparent p-4 compact:rounded-2xl compact:p-2.5 transition ${
                 won ? `ring-4 ${tone.ring}` : ''
               }`}
             >
@@ -82,7 +82,7 @@ export function Scorer({
               </span>
 
               <div className="relative flex items-center justify-between gap-3">
-                <div className="min-w-0 rounded-xl border border-border bg-black/60 px-3 py-2 backdrop-blur">
+                <div className="min-w-0 rounded-xl border border-border bg-black/60 px-3 py-2 backdrop-blur compact:py-1.5">
                   <p className="label !text-[9px]">{p === 1 ? 'Player 1' : 'Player 2'}</p>
                   <p className="truncate text-base font-black uppercase tracking-tight sm:text-lg">{names[p]}</p>
                 </div>
@@ -95,11 +95,26 @@ export function Scorer({
                       }`}
                     />
                   ))}
-                  <span className="ml-1 text-[9px] font-black tracking-widest text-amber-500">WRN</span>
+                  <span className="ml-1 text-[9px] font-black tracking-widest text-amber-500 compact:hidden">WRN</span>
                 </div>
+                {/* phones: score sits in the name row so the buttons get the height */}
+                <span
+                  className={`ml-auto hidden font-display text-6xl font-black italic tabular-nums leading-none compact:block ${
+                    won ? `${tone.text} ${tone.glow}` : 'text-white'
+                  }`}
+                >
+                  {score}
+                  {m.rules.setsToWin > 1 && (
+                    <span className="ml-1.5 inline-flex flex-col gap-1 align-top" title={`${sets} set(s)`}>
+                      {Array.from({ length: m.rules.setsToWin }).map((_, i) => (
+                        <span key={i} className={`h-2 w-2 rounded-full border ${i < sets ? `${tone.bar} border-transparent` : 'border-border bg-white/5'}`} />
+                      ))}
+                    </span>
+                  )}
+                </span>
               </div>
 
-              <div className="relative flex items-center justify-center gap-5 py-3">
+              <div className="relative flex items-center justify-center gap-5 py-3 compact:hidden">
                 <span
                   className={`font-display text-8xl font-black italic tabular-nums leading-none transition md:text-9xl ${
                     won ? `${tone.text} ${tone.glow} scale-110` : 'text-white'
@@ -122,16 +137,16 @@ export function Scorer({
                 )}
               </div>
 
-              <div className="relative grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-2">
+              <div className="relative mt-0 grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-2 compact:mt-2">
                 {FINISHES.map((f) => (
                   <button
                     key={f.type}
                     disabled={t.finished}
                     onClick={() => record(p, f.type)}
-                    className={`group relative flex min-h-24 flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border-2 font-black shadow-lg transition active:scale-[0.97] disabled:opacity-25 md:min-h-0 ${tone.btn}`}
+                    className={`group relative flex min-h-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border-2 font-black shadow-lg transition active:scale-[0.97] disabled:opacity-25 compact:gap-0.5 ${tone.btn}`}
                   >
-                    <span className="text-[10px] uppercase tracking-widest opacity-80">{f.name}</span>
-                    <span className="text-3xl leading-none text-white md:text-4xl">
+                    <span className="text-[10px] uppercase tracking-widest opacity-80 short:hidden">{f.name}</span>
+                    <span className="text-3xl leading-none text-white md:text-4xl compact:text-3xl">
                       {SHORT[f.type]}
                     </span>
                     <span className="text-sm leading-none">+{POINTS[f.type]}</span>
@@ -143,14 +158,14 @@ export function Scorer({
                 <button
                   disabled={t.finished}
                   onClick={() => record(p, 'Warning')}
-                  className="rounded-xl border-2 border-amber-500/30 bg-amber-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-amber-500 transition active:scale-[0.97] disabled:opacity-25"
+                  className="rounded-xl border-2 border-amber-500/30 bg-amber-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-amber-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
                 >
                   Warning
                 </button>
                 <button
                   disabled={t.finished}
                   onClick={() => record(p, 'Penalty')}
-                  className="rounded-xl border-2 border-orange-500/30 bg-orange-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-orange-500 transition active:scale-[0.97] disabled:opacity-25"
+                  className="rounded-xl border-2 border-orange-500/30 bg-orange-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-orange-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
                 >
                   Penalty <span className="opacity-70">+1 opp</span>
                 </button>
@@ -160,47 +175,47 @@ export function Scorer({
         })}
       </div>
 
-      <footer className="sticky bottom-0 flex flex-wrap items-center gap-2 border-t border-border bg-black/90 px-3 py-2 backdrop-blur">
-        <button onClick={undo} disabled={!started} className="btn btn-ghost">
-          <Undo2 size={16} /> Undo
-        </button>
-        <button onClick={redo} disabled={!m.redo.length} className="btn btn-ghost">
-          <Redo2 size={16} /> Redo
-        </button>
-        <button onClick={() => onChange({ ...m, swapped: !m.swapped })} className="btn btn-ghost">
-          <ArrowLeftRight size={16} /> Swap
-        </button>
-        {m.rules.setsToWin > 1 && <span className="label ml-1">Set {setNo}</span>}
-        <div className="ml-auto flex gap-1.5 overflow-hidden">
-          {m.events.slice(-5).reverse().map((e, i) => (
-            <span
-              key={i}
-              className={`whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-black tracking-widest ${
-                e.player === 1 ? 'border-primary/30 text-accent' : 'border-p2/30 text-red-400'
-              } ${i === 0 ? '' : 'opacity-50'}`}
-            >
-              {SHORT[e.type]} · {names[e.player].split(' ')[0]}
-            </span>
-          ))}
-        </div>
-      </footer>
-
-      {t.finished && t.winner && (
-        <div className="fixed inset-x-0 bottom-0 z-10 border-t border-primary/30 bg-black/95 p-4 shadow-[0_-20px_60px_rgba(124,58,237,0.2)] backdrop-blur">
-          <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3">
-            <div className="flex-1">
+      {t.finished && t.winner ? (
+        <div className="shrink-0 border-t border-primary/30 bg-black/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[0_-20px_60px_rgba(124,58,237,0.2)] backdrop-blur compact:px-3 compact:py-2.5">
+          <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3 compact:gap-2 max-sm:[&>button]:flex-1">
+            <div className="min-w-0 flex-1 max-sm:basis-full">
               <p className="label">Winner</p>
-              <p className="font-display text-3xl font-black italic">{names[t.winner]}</p>
+              <p className="truncate font-display text-3xl font-black italic compact:text-2xl">{names[t.winner]}</p>
               <p className="font-mono text-xs text-muted">
                 {scoresCsv(t, m.rules).csv} · {m.p1Name} first
               </p>
             </div>
-            <button onClick={undo} className="btn btn-ghost py-4">
+            <button onClick={undo} className="btn btn-ghost py-4 compact:py-3">
               <Undo2 size={16} /> Undo last
             </button>
             {finishPanel(t, scoresCsv(t, m.rules).csv)}
           </div>
         </div>
+      ) : (
+        <footer className="flex shrink-0 items-center gap-2 border-t border-border bg-black/90 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur">
+          <button onClick={undo} disabled={!started} className="btn btn-ghost max-sm:px-3">
+            <Undo2 size={16} /> <span className="max-sm:hidden">Undo</span>
+          </button>
+          <button onClick={redo} disabled={!m.redo.length} className="btn btn-ghost max-sm:px-3">
+            <Redo2 size={16} /> <span className="max-sm:hidden">Redo</span>
+          </button>
+          <button onClick={() => onChange({ ...m, swapped: !m.swapped })} className="btn btn-ghost max-sm:px-3">
+            <ArrowLeftRight size={16} /> <span className="max-sm:hidden">Swap</span>
+          </button>
+          {m.rules.setsToWin > 1 && <span className="label ml-1">Set {setNo}</span>}
+          <div className="ml-auto flex min-w-0 justify-end gap-1.5 overflow-hidden">
+            {m.events.slice(-5).reverse().map((e, i) => (
+              <span
+                key={i}
+                className={`whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-black tracking-widest ${
+                  e.player === 1 ? 'border-primary/30 text-accent' : 'border-p2/30 text-red-400'
+                } ${i === 0 ? '' : 'opacity-50'} ${i > 1 ? 'max-sm:hidden' : ''}`}
+              >
+                {SHORT[e.type]} · {names[e.player].split(' ')[0]}
+              </span>
+            ))}
+          </div>
+        </footer>
       )}
     </main>
   );
@@ -213,14 +228,14 @@ export function RulesPicker({
   value: { pointCap: number; setsToWin: number };
   onChange: (v: { pointCap: number; setsToWin: number }) => void;
 }) {
-  const seg = (opts: number[], cur: number, label: (v: number) => string, set: (v: number) => void) => (
+  const seg = (opts: number[], cur: number, label: (v: number) => React.ReactNode, set: (v: number) => void) => (
     <div className="inline-flex rounded-xl border border-border bg-card p-1">
       {opts.map((o) => (
         <button
           type="button"
           key={o}
           onClick={() => set(o)}
-          className={`rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition ${
+          className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition ${
             o === cur ? 'bg-primary text-white shadow shadow-primary/30' : 'text-muted hover:text-white'
           }`}
         >
@@ -230,8 +245,9 @@ export function RulesPicker({
     </div>
   );
   return (
-    <div className="flex flex-wrap gap-2">
-      {seg([3, 4, 5, 7], value.pointCap, (v) => `First to ${v}`, (v) => onChange({ ...value, pointCap: v }))}
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="label sm:hidden">First to</span>
+      {seg([3, 4, 5, 7], value.pointCap, (v) => <><span className="max-sm:hidden">First to </span>{v}</>, (v) => onChange({ ...value, pointCap: v }))}
       {seg([1, 2], value.setsToWin, (v) => (v === 1 ? '1 set' : 'Best of 3'), (v) => onChange({ ...value, setsToWin: v }))}
     </div>
   );
@@ -240,10 +256,10 @@ export function RulesPicker({
 /** Thin bar above the scorer: back link, match info, right slot. */
 export function ScorerHeader({ back, backLabel, info, right }: { back: string; backLabel: string; info: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-      <a href={back} className="label hover:text-white">← {backLabel}</a>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">{info}</div>
-      <div className="ml-auto">{right}</div>
+    <div className="flex shrink-0 items-center gap-3 px-4 py-3 compact:gap-2 compact:px-3 compact:py-2">
+      <a href={back} className="label shrink-0 hover:text-white">← {backLabel}</a>
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">{info}</div>
+      {right && <div className="ml-auto shrink-0 max-md:hidden">{right}</div>}
     </div>
   );
 }
