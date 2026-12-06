@@ -6,7 +6,7 @@ import { AuthBar, useMe } from '@/components/AuthBar';
 import { Scorer, ScorerHeader } from '@/components/Scorer';
 import { Pill } from '@/components/ui';
 import { fetchEvent, matchAction, submitMatch, type Board } from '@/lib/client';
-import { getDeviceRules, getMatch, getRefName, onlineId, putMatch, type LocalMatch } from '@/lib/store';
+import { DEFAULT_RULES, getMatch, getRefName, onlineId, putMatch, type LocalMatch } from '@/lib/store';
 import type { EventMatch } from '@/lib/types';
 
 export default function OnlineScorer() {
@@ -33,14 +33,15 @@ export default function OnlineScorer() {
   useEffect(() => {
     if (!ev || !match?.p1 || !match.p2 || m) return;
     const id = onlineId(ev.key, mid);
+    const evRules = { pointCap: ev.rules.pointCap ?? DEFAULT_RULES.pointCap, setsToWin: ev.rules.setsToWin ?? DEFAULT_RULES.setsToWin };
     const existing = getMatch(id);
-    if (existing) return setM(existing);
-    const saved = getDeviceRules(ev.key);
+    // Not started yet: pick up the event's current rules (an organiser may have changed them).
+    if (existing) return setM(existing.events.length ? existing : { ...existing, rules: evRules });
     setM({
       localId: id, mode: 'online', eventKey: ev.key, eventName: ev.name, matchId: mid,
       label: match.identifier || match.stage, p1Name: match.p1.name, p2Name: match.p2.name,
       refName: me?.ref?.name ?? getRefName(),
-      rules: { pointCap: ev.rules.pointCap ?? saved.pointCap, setsToWin: ev.rules.setsToWin ?? saved.setsToWin },
+      rules: evRules,
       events: [], redo: [], swapped: false, startedAt: new Date().toISOString(), finishedAt: null,
       pushed: false, statsSaved: false,
     });

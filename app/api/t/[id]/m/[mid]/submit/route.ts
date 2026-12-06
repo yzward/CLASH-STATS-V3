@@ -4,6 +4,7 @@ import { HttpError, errorResponse } from '@/lib/http';
 import { findMatch, report } from '@/lib/providers';
 import { parseMatchBody } from '@/lib/parse';
 import { reportFor } from '@/lib/scoring';
+import { eventRules } from '@/lib/rules';
 import { exactPlayer, rosterFor, saveStats } from '@/lib/stats';
 
 export const dynamic = 'force-dynamic';
@@ -13,12 +14,19 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; mi
   try {
     const ref = await requireRef();
     const { id, mid } = await ctx.params;
-    const { events, rules, startedAt, hold: signOffHold } = parseMatchBody(await req.json());
+    const { events, rules: deviceRules, startedAt, hold: signOffHold } = parseMatchBody(await req.json());
     // Online is real time: stats save straight away, unless the players disputed it or the device wants organiser sign-off.
     const hold = signOffHold ?? undefined;
-    const r = reportFor(events, rules); // the server works the score out itself from the point log
-    if (!r) throw new HttpError(400, 'Match is not finished');
     const { ev, match } = await findMatch(id, decodeURIComponent(mid));
+    // The event's rules win over whatever the device sent, so a ref can't score to a different cap.
+    const { rules } = await eventRules(ev);
+    const r = reportFor(events, rules); // the server works the score out itself from the point log
+    if (!r) {
+      const changed = rules.pointCap !== deviceRules.pointCap || rules.setsToWin !== deviceRules.setsToWin;
+      throw new HttpError(changed ? 409 : 400, changed
+        ? `This event is now first to ${rules.pointCap}${rules.setsToWin > 1 ? `, best of ${rules.setsToWin * 2 - 1}` : ''}. Keep scoring to that, or ask an organiser.`
+        : 'Match is not finished');
+    }
     // Someone else has this match (grabbed or assigned): don't let a second device report over them. Organisers can.
     if (!ref.perms.approve) {
       const h = (await holdsFor(ev).catch(() => ({} as Awaited<ReturnType<typeof holdsFor>>)))[match.id];

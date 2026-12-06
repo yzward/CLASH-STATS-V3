@@ -10,7 +10,14 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 /** The board: the bracket plus who has each match. */
-export type Board = EventData & { holds: Record<string, Hold>; me: string; canAssign: boolean };
+export type Board = EventData & { holds: Record<string, Hold>; me: string; canAssign: boolean; rulesFrom: 'bracket' | 'event' | 'default' };
+
+export const saveEventRules = (key: string, rules: MatchRules) =>
+  fetch(`/api/t/${encodeURIComponent(key)}/rules`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(rules),
+  }).then((r) => json<{ ok: true }>(r));
 
 export const fetchEvent = (key: string) =>
   fetch(`/api/t/${encodeURIComponent(key)}`, { cache: 'no-store' })

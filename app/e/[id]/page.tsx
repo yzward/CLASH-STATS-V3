@@ -8,9 +8,9 @@ import { PageHeader, Pill, SectionTitle } from '@/components/ui';
 import { RefRequests } from '@/components/RefRequests';
 import { HeldResults } from '@/components/HeldResults';
 import { Search, UserCheck, X } from 'lucide-react';
-import { assignRefs, fetchEvent, fetchRefs, matchAction, type AssignRef, type Board as BoardData } from '@/lib/client';
+import { assignRefs, fetchEvent, fetchRefs, matchAction, saveEventRules, type AssignRef, type Board as BoardData } from '@/lib/client';
 import type { MatchRules } from '@/lib/scoring';
-import { getDeviceRules, getMatch, onlineId, saveDeviceRules } from '@/lib/store';
+import { getMatch, onlineId } from '@/lib/store';
 import type { EventMatch, Hold } from '@/lib/types';
 
 const POLL_MS = 15000;
@@ -75,11 +75,24 @@ export default function Board() {
     return () => clearInterval(t);
   }, [load]);
 
+  // Rules come from the event (set by an organiser), so every ref's device scores the same way.
   useEffect(() => {
+    if (ev?.rules.pointCap && ev.rules.setsToWin) setRules({ pointCap: ev.rules.pointCap, setsToWin: ev.rules.setsToWin });
+  }, [ev?.rules.pointCap, ev?.rules.setsToWin]);
+
+  async function changeRules(r: MatchRules) {
     if (!ev) return;
-    const saved = getDeviceRules(ev.key);
-    setRules({ pointCap: ev.rules.pointCap ?? saved.pointCap, setsToWin: ev.rules.setsToWin ?? saved.setsToWin });
-  }, [ev?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+    const before = rules;
+    setRules(r);
+    try {
+      await saveEventRules(ev.key, r);
+      flash(`Saved: first to ${r.pointCap}${r.setsToWin > 1 ? `, best of ${r.setsToWin * 2 - 1}` : ', 1 set'} for every ref`);
+      await load();
+    } catch (e) {
+      setRules(before);
+      flash((e as Error).message);
+    }
+  }
 
   const holdOf = (m: EventMatch): Hold | undefined => ev?.holds?.[m.id];
   const isMine = (m: EventMatch) => !!ev && holdOf(m)?.holder === ev.me;
@@ -236,15 +249,18 @@ export default function Board() {
 
       {rules && (
         <div className="card flex flex-wrap items-center gap-3 p-3">
-          <span className="label">Match rules{ev.rules.pointCap ? ' · from bracket' : ' · this device'}</span>
-          <RulesPicker
-            value={rules}
-            onChange={(r) => {
-              setRules(r);
-              saveDeviceRules(ev.key, r);
-            }}
-          />
-          <SignOffSetting />
+          <span className="label !text-[13px]">
+            Match rules · {ev.rulesFrom === 'bracket' ? 'from the bracket' : ev.rulesFrom === 'event' ? 'set by an organiser' : 'default'}
+          </span>
+          {ev.canAssign && ev.rulesFrom !== 'bracket' ? (
+            <>
+              <RulesPicker value={rules} onChange={changeRules} />
+              <SignOffSetting />
+            </>
+          ) : (
+            <Pill tone="primary">First to {rules.pointCap}{rules.setsToWin > 1 ? ` · best of ${rules.setsToWin * 2 - 1}` : ' · 1 set'}</Pill>
+          )}
+          {ev.canAssign && ev.rulesFrom === 'bracket' && <SignOffSetting />}
         </div>
       )}
 
