@@ -88,6 +88,8 @@ export function StaffSignIn({ next }: { next: string }) {
   const [emailMode, setEmailMode] = useState(false);
   const [email, setEmail] = useState('');
   const [sent, setSent] = useState('');
+  const [code, setCode] = useState('');
+  const [err, setErr] = useState('');
   const path = next;
   const redirectTo = () => `${location.origin}/auth/callback?next=${encodeURIComponent(path)}`;
   if (emailMode)
@@ -97,21 +99,42 @@ export function StaffSignIn({ next }: { next: string }) {
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
-          const { error } = await browserClient().auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo(), shouldCreateUser: false } });
-          setBusy(false);
-          setSent(error ? error.message : 'Check your email for the sign-in link');
+          setErr('');
+          if (!sent) {
+            const { error } = await browserClient().auth.signInWithOtp({ email, options: { emailRedirectTo: redirectTo(), shouldCreateUser: false } });
+            setBusy(false);
+            if (error) return setErr(error.message);
+            return setSent(email);
+          }
+          // The emailed code works on any site. The link in the email may open play.clash instead of this app.
+          const { error } = await browserClient().auth.verifyOtp({ email: sent, token: code.trim(), type: 'email' });
+          if (error) {
+            setBusy(false);
+            return setErr(/expired|invalid/i.test(error.message) ? 'That code is wrong or has expired. Check the latest email, or send a new one.' : error.message);
+          }
+          localStorage.removeItem(ME_KEY);
+          location.href = path;
         }}
       >
         {sent ? (
-          <p className="text-sm text-muted">{sent}</p>
+          <>
+            <p className="text-[13px] text-muted">We emailed a sign-in code to <b className="text-ink">{sent}</b>. Type it here (the link in the email may open play.clash instead).</p>
+            <input value={code} onChange={(e) => { setErr(''); setCode(e.target.value.replace(/\D/g, '').slice(0, 10)); }} required minLength={6}
+              inputMode="numeric" autoComplete="one-time-code" placeholder="Code from the email" aria-label="Sign-in code"
+              className="field text-center font-mono text-xl tracking-[0.3em]" />
+            <button disabled={busy || code.length < 6} className="btn btn-primary min-h-12 w-full">{busy ? 'Checking…' : 'Sign in with code'}</button>
+          </>
         ) : (
           <>
             <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email on your play.clash account"
               autoComplete="email" className="field" />
-            <button disabled={busy} className="btn btn-primary min-h-12 w-full">{busy ? 'Sending…' : 'Email me a sign-in link'}</button>
+            <button disabled={busy} className="btn btn-primary min-h-12 w-full">{busy ? 'Sending…' : 'Email me a sign-in code'}</button>
           </>
         )}
-        <button type="button" className="label min-h-11 w-full hover:text-ink" onClick={() => { setEmailMode(false); setSent(''); }}>Back</button>
+        {err && <p className="text-sm text-red-400">{err}</p>}
+        <button type="button" className="label min-h-11 w-full hover:text-ink" onClick={() => { if (sent) { setSent(''); setCode(''); } else setEmailMode(false); setErr(''); }}>
+          {sent ? 'Send a new code' : 'Back'}
+        </button>
       </form>
     );
 
