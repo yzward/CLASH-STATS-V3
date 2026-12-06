@@ -82,6 +82,7 @@ export default function Home() {
         {me?.allowed ? (
           <>
             <EventPicker />
+            {me.canApprove && <TestEventButton onMade={(key) => router.push(`/e/${encodeURIComponent(key)}`)} />}
             <form onSubmit={go} className="space-y-2">
               <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Or paste a Challonge / Clash Engine link" className="field" />
               <button className="btn btn-primary min-h-12 w-full">Open event</button>
@@ -121,5 +122,34 @@ function Tile({ href, icon, title, sub, badge }: { href: string; icon: React.Rea
       </div>
       <span className="text-[13px] text-muted">{sub}</span>
     </Link>
+  );
+}
+
+/** Preview builds only: one tap makes a private 8-player test bracket with a linked, unranked CSP tournament. */
+function TestEventButton({ onMade }: { onMade: (key: string) => void }) {
+  const [show, setShow] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => setShow(/\.vercel\.app$|^localhost$/.test(location.hostname)), []);
+  if (!show) return null;
+  return (
+    <div className="space-y-1">
+      <button
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setErr('');
+          const r = await fetch('/api/dev/test-event', { method: 'POST' });
+          const j = await r.json().catch(() => ({}));
+          setBusy(false);
+          if (!r.ok) return setErr(j.error ?? `Error ${r.status}`);
+          onMade(j.key);
+        }}
+        className="btn btn-ghost min-h-12 w-full border-dashed"
+      >
+        {busy ? 'Making test event…' : 'Make a test event (preview only)'}
+      </button>
+      {err && <p className="text-sm text-red-400">{err}</p>}
+    </div>
   );
 }

@@ -23,7 +23,7 @@ export function parseChallongeId(input: string): string {
   return id;
 }
 
-async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
   const key = process.env.CHALLONGE_API_KEY;
   if (!key) throw new HttpError(500, 'CHALLONGE_API_KEY is not set');
   const sep = path.includes('?') ? '&' : '?';
