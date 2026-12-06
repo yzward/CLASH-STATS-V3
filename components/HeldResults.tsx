@@ -24,7 +24,7 @@ const toWb = (g: Group, r: Held): WbMatch => ({
 });
 
 /** Organiser view: every result waits here after the event, one batch per event. */
-export function HeldResults() {
+export function HeldResults({ onCount }: { onCount?: (n: number) => void } = {}) {
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [busy, setBusy] = useState('');
   const [open, setOpen] = useState('');
@@ -36,7 +36,7 @@ export function HeldResults() {
   const load = () =>
     fetch('/api/results', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { groups: [] }))
-      .then((j) => { setGroups(j.groups ?? []); setTourneys(j.tournaments ?? []); })
+      .then((j) => { setGroups(j.groups ?? []); setTourneys(j.tournaments ?? []); onCount?.((j.groups ?? []).reduce((n: number, g: Group) => n + g.results.length, 0)); })
       .catch(() => {});
 
   useEffect(() => {
@@ -85,7 +85,7 @@ export function HeldResults() {
                 </p>
               </div>
               <button onClick={() => setOpen(open === g.key ? '' : g.key)}
-                className="label flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 hover:text-white">
+                className="label flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 hover:text-ink">
                 {open === g.key ? 'Hide' : 'See all'} <ChevronDown size={14} className={`transition ${open === g.key ? 'rotate-180' : ''}`} />
               </button>
             </div>
@@ -108,7 +108,7 @@ export function HeldResults() {
             ) : (
               <p className="label">
                 {g.ranked ? 'Ranking event' : <span className="text-yellow-300">Not a ranking event, so these won&apos;t count toward stats</span>}
-                {' · '}<button onClick={() => { setLinking(g.key); setPick(''); }} className="underline hover:text-white">change event</button>
+                {' · '}<button onClick={() => { setLinking(g.key); setPick(''); }} className="underline hover:text-ink">change event</button>
               </p>
             )}
             <div className="flex gap-2">
@@ -135,9 +135,9 @@ export function HeldResults() {
                   <div key={r.id} className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 ${r.flag?.startsWith('disputed') ? 'border-red-500/40 bg-red-500/[0.06]' : r.flag ? 'border-yellow-500/30 bg-yellow-500/[0.05]' : 'border-border'}`}>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm">
-                        <span className={r.p1.winner ? 'font-black' : 'text-zinc-400'}>{r.p1.name} {r.p1.score}</span>
+                        <span className={r.p1.winner ? 'font-black' : 'text-muted'}>{r.p1.name} {r.p1.score}</span>
                         <span className="text-muted"> v </span>
-                        <span className={r.p2.winner ? 'font-black' : 'text-zinc-400'}>{r.p2.name} {r.p2.score}</span>
+                        <span className={r.p2.winner ? 'font-black' : 'text-muted'}>{r.p2.name} {r.p2.score}</span>
                       </p>
                       <p className="label truncate">{[r.label, r.flag, r.ref && `ref ${r.ref}`].filter(Boolean).join(' · ')}</p>
                     </div>

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { Logo } from './Logo';
+import { ThemeToggle } from './ThemeToggle';
 
 /** Top bar used on every page: logo, optional back link and title, right-hand slot. */
 export function PageHeader({
@@ -19,15 +20,18 @@ export function PageHeader({
     <header className="space-y-4">
       <div className="flex items-center justify-between gap-3">
         <Link href="/" className="flex items-center gap-2.5">
-          <Logo className="h-6 w-auto text-white" />
+          <Logo className="h-6 w-auto text-ink" />
           <span className="font-display text-sm font-black italic tracking-tight">REF</span>
         </Link>
-        {right}
+        <div className="flex min-w-0 items-center gap-2">
+          {right}
+          <ThemeToggle />
+        </div>
       </div>
       {(title || back) && (
         <div className="min-w-0">
           {back && (
-            <Link href={back} className="label hover:text-white">
+            <Link href={back} className="label hover:text-ink">
               ← {backLabel}
             </Link>
           )}

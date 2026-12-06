@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Poppins, Tourney } from 'next/font/google';
 import './globals.css';
 import { RegisterSW } from '@/components/RegisterSW';
+import { themeScript } from '@/components/ThemeToggle';
 
 // Self-hosted at build time, so the fonts also work offline.
 const poppins = Poppins({ subsets: ['latin'], weight: ['400', '500', '600', '700', '900'], variable: '--font-poppins' });
@@ -17,14 +18,20 @@ export const metadata: Metadata = {
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  themeColor: '#000000',
+  // Pinch-zoom stays on for legibility; the scorer blocks it on its own surface to avoid mis-taps.
+  themeColor: [
+    { media: '(prefers-color-scheme: light)', color: '#f6f5fa' },
+    { media: '(prefers-color-scheme: dark)', color: '#000000' },
+  ],
   viewportFit: 'cover',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en-NZ" className={`${poppins.variable} ${tourney.variable}`}>
+    <html lang="en-NZ" className={`${poppins.variable} ${tourney.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body className="min-h-dvh antialiased">
         {children}
         <RegisterSW />

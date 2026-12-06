@@ -2,10 +2,18 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 
-interface Org { id: string; name: string; logo: string | null; colour: string | null; region: string | null }
-interface Ev { key: string; name: string; heldAt: string; status: string; orgId: string | null }
+export interface Org { id: string; name: string; logo: string | null; colour: string | null; region: string | null }
+export interface Ev { key: string; name: string; heldAt: string; status: string; orgId: string | null }
 
 const OTHER = 'other';
+
+// One fetch shared by the Today card and the picker.
+let eventsReq: Promise<{ orgs: Org[]; events: Ev[] } | null> | null = null;
+export const loadEvents = () =>
+  (eventsReq ??= fetch('/api/events', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null)).then((d) => {
+    if (!d) eventsReq = null;
+    return d;
+  });
 
 /** Pick an organisation by logo, then one of its events from a dropdown. */
 export function EventPicker() {
@@ -15,8 +23,7 @@ export function EventPicker() {
   const [key, setKey] = useState('');
 
   useEffect(() => {
-    fetch('/api/events', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : null))
+    loadEvents()
       .then((d) => {
         if (!d) return;
         setData(d);

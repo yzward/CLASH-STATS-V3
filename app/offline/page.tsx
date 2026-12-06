@@ -94,9 +94,9 @@ export default function Offline() {
             <div key={m.localId} className="card flex items-center gap-3 px-4 py-3">
               <div className="min-w-0 flex-1">
                 <div className="truncate">
-                  <span className={t.winner === 1 ? 'font-black' : t.winner ? 'text-zinc-500' : 'font-bold'}>{m.p1Name}</span>{' '}
-                  <span className="text-[10px] font-black tracking-widest text-zinc-600">VS</span>{' '}
-                  <span className={t.winner === 2 ? 'font-black' : t.winner ? 'text-zinc-500' : 'font-bold'}>{m.p2Name}</span>
+                  <span className={t.winner === 1 ? 'font-black' : t.winner ? 'text-muted' : 'font-bold'}>{m.p1Name}</span>{' '}
+                  <span className="text-[10px] font-black tracking-widest text-faint">VS</span>{' '}
+                  <span className={t.winner === 2 ? 'font-black' : t.winner ? 'text-muted' : 'font-bold'}>{m.p2Name}</span>
                 </div>
                 <div className="truncate text-[11px] text-muted">
                   {[m.label, m.eventName, new Date(m.startedAt).toLocaleTimeString('en-NZ', { hour: 'numeric', minute: '2-digit' }), `ref ${m.refName}`]
@@ -110,7 +110,7 @@ export default function Offline() {
                   className="btn btn-primary !px-3 !py-1.5">Resume</Link>
               )}
               <button onClick={() => (confirm === m.localId ? removeMatch(m.localId) : setConfirm(m.localId))}
-                className={`btn !px-2 !py-1.5 ${confirm === m.localId ? 'border border-red-500/40 bg-red-500/15 text-red-300' : 'text-muted hover:text-white'}`}>
+                className={`btn !px-2 !py-1.5 ${confirm === m.localId ? 'border border-red-500/40 bg-red-500/15 text-red-300' : 'text-muted hover:text-ink'}`}>
                 {confirm === m.localId ? 'Delete?' : <X size={14} />}
               </button>
             </div>

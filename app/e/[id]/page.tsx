@@ -223,19 +223,19 @@ function Section(props: { title: string; count: number; children: React.ReactNod
       <SectionTitle
         count={props.count}
         right={props.onToggle && (
-          <button onClick={props.onToggle} className="label hover:text-white">{props.collapsed ? 'Show' : 'Hide'}</button>
+          <button onClick={props.onToggle} className="label hover:text-ink">{props.collapsed ? 'Show' : 'Hide'}</button>
         )}
       >
         {props.title}
       </SectionTitle>
-      {!props.collapsed && (props.count ? <div className="space-y-2">{props.children}</div> : <p className="text-xs text-zinc-600">None</p>)}
+      {!props.collapsed && (props.count ? <div className="space-y-2">{props.children}</div> : <p className="text-xs text-faint">None</p>)}
     </section>
   );
 }
 
 function Card({ m, children, done }: { m: EventMatch; children?: React.ReactNode; done?: boolean }) {
   const name = (p: EventMatch['p1'], side: 1 | 2) => (
-    <span className={`truncate ${done ? (m.winnerSide === side ? 'font-black text-white' : 'text-zinc-500') : 'font-bold'}`}>{p?.name ?? 'TBD'}</span>
+    <span className={`truncate ${done ? (m.winnerSide === side ? 'font-black text-ink' : 'text-muted') : 'font-bold'}`}>{p?.name ?? 'TBD'}</span>
   );
   return (
     <div className={`card flex flex-wrap items-center gap-3 px-4 py-3 ${m.underway && !done ? 'border-primary/40 bg-primary/5' : ''}`}>
@@ -245,7 +245,7 @@ function Card({ m, children, done }: { m: EventMatch; children?: React.ReactNode
       </div>
       <div className="flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-2">
         {name(m.p1, 1)}
-        <span className="text-[10px] font-black tracking-widest text-zinc-600">VS</span>
+        <span className="text-[10px] font-black tracking-widest text-faint">VS</span>
         {name(m.p2, 2)}
         {done && m.scores && <span className="font-mono text-xs text-muted sm:ml-2">{m.scores}</span>}
       </div>

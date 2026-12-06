@@ -12,22 +12,8 @@ const FINISHES: { type: PointType; name: string }[] = [
 ];
 
 const TONE = {
-  1: {
-    ring: 'ring-primary/60',
-    text: 'text-accent',
-    glow: 'drop-shadow-[0_0_24px_rgba(168,85,247,0.45)]',
-    btn: 'border-primary/30 bg-primary/5 text-accent shadow-primary/10 hover:bg-primary/15 active:bg-primary/25',
-    bar: 'bg-primary',
-    tint: 'from-primary/10',
-  },
-  2: {
-    ring: 'ring-p2/60',
-    text: 'text-red-400',
-    glow: 'drop-shadow-[0_0_24px_rgba(239,68,68,0.45)]',
-    btn: 'border-p2/30 bg-p2/5 text-red-400 shadow-p2/10 hover:bg-p2/15 active:bg-p2/25',
-    bar: 'bg-p2',
-    tint: 'from-p2/10',
-  },
+  1: { text: 'text-accent', bar: 'bg-primary', btn: 'border-primary/40 bg-primary/[0.07] text-accent hover:bg-primary/15 active:bg-primary/25' },
+  2: { text: 'text-red-400', bar: 'bg-p2', btn: 'border-p2/40 bg-p2/[0.07] text-red-400 hover:bg-p2/15 active:bg-p2/25' },
 } as const;
 
 /** Tablet scoring surface. Pure UI: the caller persists `m` and decides what "finish" does. */
@@ -91,10 +77,13 @@ export function Scorer({
   const redo = () => m.redo.length && onChange({ ...m, events: [...m.events, m.redo[0]], redo: m.redo.slice(1) });
 
   return (
-    <main className="flex h-dvh flex-col overflow-hidden select-none">
+    <main className="flex h-dvh flex-col overflow-hidden select-none [touch-action:pan-x_pan-y]">
       {header}
 
-      <div className="relative grid min-h-0 flex-1 grid-cols-1 grid-rows-2 gap-2 px-2 pb-2 md:grid-cols-2 md:grid-rows-1 md:gap-3 md:px-3 md:pb-3 short:grid-cols-2 short:grid-rows-1">
+      {/* Scoreboard + court layout: one column per player (left/right follows Swap).
+          Phone portrait: a scoreboard band on top of each column and the finishes stacked.
+          Landscape / tablet: the same band, finishes in a 2x2 grid. Nothing on this surface is under 13px. */}
+      <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 px-[max(0.5rem,env(safe-area-inset-left))] pb-2 pr-[max(0.5rem,env(safe-area-inset-right))] md:gap-3 md:pb-3">
         {sides.map((p, idx) => {
           const tone = TONE[p];
           const score = p === 1 ? t.s1 : t.s2;
@@ -102,80 +91,65 @@ export function Scorer({
           const warns = p === 1 ? t.warn1 : t.warn2;
           const pens = t.finishes[p].Penalty;
           const won = t.winner === p;
+          const right = idx === 1;
           return (
-            <section
-              key={p}
-              className={`relative flex min-h-0 flex-col overflow-hidden rounded-3xl border border-border bg-card bg-gradient-to-b ${tone.tint} to-transparent p-4 compact:rounded-2xl compact:p-2.5 transition ${
-                won ? `ring-4 ${tone.ring}` : ''
-              }`}
-            >
-              {/* ghost score behind everything, like the original V3 scorer */}
-              <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-[14rem] font-black leading-none opacity-[0.025]">
-                {score}
-              </span>
-
-              {/* side by side: [score] Name || Name [score]; stacked on a phone: Name [score] */}
-              <div className={`relative flex items-center gap-3 compact:gap-2.5 ${idx === 1 ? 'md:[direction:rtl] short:[direction:rtl]' : ''}`}>
-                <span
-                  className={`flex shrink-0 items-start font-display text-6xl max-md:order-last short:order-none font-black italic tabular-nums leading-none [direction:ltr] md:text-8xl compact:text-6xl ${
-                    won ? `${tone.text} ${tone.glow}` : 'text-white'
-                  }`}
-                >
-                  {score}
-                  {m.rules.setsToWin > 1 && (
-                    <span className="ml-1.5 inline-flex flex-col gap-1" title={`${sets} set(s)`}>
-                      {Array.from({ length: m.rules.setsToWin }).map((_, i) => (
-                        <span key={i} className={`h-2 w-2 rounded-full border md:h-3 md:w-3 compact:h-2 compact:w-2 ${i < sets ? `${tone.bar} border-transparent` : 'border-border bg-white/5'}`} />
+            <section key={p} className="flex min-h-0 flex-col gap-2">
+              <div
+                className={`flex items-center gap-3 rounded-2xl ${tone.bar} px-3 py-2.5 text-white shadow-lg transition md:px-4 ${right ? 'flex-row-reverse text-right' : ''} ${
+                  won ? 'ring-4 ring-yellow-400 ring-offset-2 ring-offset-background' : ''
+                }`}
+              >
+                <span className="font-display text-6xl font-black italic leading-none tabular-nums md:text-7xl short:text-5xl">{score}</span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-base font-black md:text-xl">{names[p]}</p>
+                  <div className={`mt-1.5 flex flex-wrap items-center gap-1 ${right ? 'justify-end' : ''}`} aria-label={`${score} of ${m.rules.pointCap}`}>
+                    {m.rules.setsToWin > 1 &&
+                      Array.from({ length: m.rules.setsToWin }).map((_, i) => (
+                        <span key={`s${i}`} className={`h-3 w-3 rounded-full border-2 border-white ${i < sets ? 'bg-white' : ''}`} title="Sets won" />
                       ))}
-                    </span>
-                  )}
-                </span>
-                <div className="min-w-0 rounded-xl border border-border bg-black/60 [direction:ltr] px-3 py-2 backdrop-blur compact:py-1.5">
-                  <p className="label !text-[9px]">{p === 1 ? 'Player 1' : 'Player 2'}</p>
-                  <p className="truncate text-base font-black uppercase tracking-tight sm:text-lg md:text-2xl compact:text-lg">{names[p]}</p>
-                </div>
-                <div className="ms-auto flex shrink-0 flex-col gap-1 sm:flex-row" title={`${warns} warning(s), ${pens} penalty(s)`}>
-                  {([['WRN', warns, 'border-amber-500/40 text-amber-400', 'bg-amber-500/15'], ['PEN', pens, 'border-orange-500/40 text-orange-400', 'bg-orange-500/15']] as const).map(
-                    ([k, n, c, bg]) => (
-                      <span key={k} className={`rounded-md border px-1.5 py-0.5 [direction:ltr] text-[10px] font-black tracking-widest tabular-nums ${c} ${n ? bg : 'opacity-35'}`}>
-                        {k} {n}
-                      </span>
-                    ),
+                    {m.rules.setsToWin > 1 && <span className="w-1" />}
+                    {Array.from({ length: m.rules.pointCap }).map((_, i) => (
+                      <span key={i} className={`h-1.5 w-3.5 rounded-full md:w-5 ${i < score ? 'bg-white' : 'bg-white/30'}`} />
+                    ))}
+                  </div>
+                  {(warns > 0 || pens > 0) && (
+                    <p className="mt-1 text-[13px] font-semibold leading-none opacity-90">
+                      {[warns && `${warns} warn`, pens && `${pens} pen`].filter(Boolean).join(' · ')}
+                    </p>
                   )}
                 </div>
               </div>
 
-              <div className="relative mt-4 grid min-h-0 flex-1 grid-cols-2 grid-rows-2 gap-2 compact:mt-2">
+              <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-4 gap-2 md:grid-cols-2 md:grid-rows-2 short:grid-cols-2 short:grid-rows-2">
                 {FINISHES.map((f) => (
                   <button
                     key={f.type}
                     disabled={t.finished}
                     onClick={() => record(p, f.type)}
-                    className={`group relative flex min-h-0 [direction:ltr] flex-col items-center justify-center gap-1 overflow-hidden rounded-2xl border-2 font-black shadow-lg transition active:scale-[0.97] disabled:opacity-25 compact:gap-0.5 ${tone.btn}`}
+                    aria-label={`${f.name} for ${names[p]}, plus ${POINTS[f.type]}`}
+                    className={`flex min-h-14 flex-col justify-center rounded-2xl border-2 px-3 text-left shadow-sm transition active:scale-[0.97] disabled:opacity-30 short:min-h-12 md:px-4 ${tone.btn} ${right ? 'items-end text-right' : 'items-start'}`}
                   >
-                    <span className="text-[10px] uppercase tracking-widest opacity-80 short:hidden">{f.name}</span>
-                    <span className="text-3xl leading-none text-white md:text-4xl compact:text-3xl">
-                      {SHORT[f.type]}
-                    </span>
-                    <span className="text-sm leading-none">+{POINTS[f.type]}</span>
-                    <span className={`absolute bottom-0 left-0 h-1 w-full origin-left scale-x-0 transition group-active:scale-x-100 ${tone.bar}`} />
+                    <span className="font-display text-3xl font-black italic leading-none text-ink md:text-4xl lg:text-6xl short:text-2xl">{SHORT[f.type]}</span>
+                    <span className="mt-1 text-[13px] font-bold leading-none lg:text-base">{f.name} +{POINTS[f.type]}</span>
                   </button>
                 ))}
               </div>
-              <div className="relative mt-2 grid grid-cols-2 gap-2">
+
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   disabled={t.finished}
                   onClick={() => record(p, 'Warning')}
-                  className="rounded-xl border-2 border-amber-500/30 [direction:ltr] bg-amber-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-amber-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
+                  className="min-h-12 rounded-xl border-2 border-amber-500/50 bg-amber-500/10 text-[13px] font-bold text-amber-500 transition active:scale-[0.97] disabled:opacity-30 short:min-h-11"
                 >
                   Warning
                 </button>
                 <button
                   disabled={t.finished}
                   onClick={() => record(p, 'Penalty')}
-                  className="rounded-xl border-2 border-orange-500/30 [direction:ltr] bg-orange-500/10 py-2.5 text-xs font-black uppercase tracking-widest text-orange-500 compact:py-2 transition active:scale-[0.97] disabled:opacity-25"
+                  title="Penalty: +1 to the opponent"
+                  className="min-h-12 rounded-xl border-2 border-orange-500/50 bg-orange-500/10 text-[13px] font-bold text-orange-500 transition active:scale-[0.97] disabled:opacity-30 short:min-h-11"
                 >
-                  Penalty <span className="opacity-70">+1 opp</span>
+                  Penalty<span className="max-md:hidden short:inline"> +1 opp</span>
                 </button>
               </div>
             </section>
@@ -184,7 +158,7 @@ export function Scorer({
       </div>
 
       {t.finished && t.winner ? (
-        <div className="shrink-0 border-t border-primary/30 bg-black/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[0_-20px_60px_rgba(124,58,237,0.2)] backdrop-blur compact:px-3 compact:py-2.5">
+        <div className="shrink-0 border-t border-primary/30 bg-background/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-[0_-20px_60px_rgba(124,58,237,0.2)] backdrop-blur compact:px-3 compact:py-2.5">
           <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-3 compact:gap-2 max-sm:[&>button]:flex-1">
             <div className="min-w-0 flex-1 max-sm:basis-full">
               <p className="label">Winner</p>
@@ -230,24 +204,24 @@ export function Scorer({
           </div>
         </div>
       ) : (
-        <footer className="flex shrink-0 items-center gap-2 border-t border-border bg-black/90 px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur">
-          <button onClick={undo} disabled={!started} className="btn btn-ghost max-sm:px-3">
+        <footer className="flex shrink-0 items-center gap-2 border-t border-border bg-background/90 px-[max(0.75rem,env(safe-area-inset-left))] py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur [&_.btn]:min-h-12 [&_.btn]:text-[13px]">
+          <button onClick={undo} disabled={!started} aria-label="Undo" className="btn btn-ghost max-sm:px-3.5">
             <Undo2 size={16} /> <span className="max-sm:hidden">Undo</span>
           </button>
-          <button onClick={redo} disabled={!m.redo.length} className="btn btn-ghost max-sm:px-3">
+          <button onClick={redo} disabled={!m.redo.length} aria-label="Redo" className="btn btn-ghost max-sm:px-3.5">
             <Redo2 size={16} /> <span className="max-sm:hidden">Redo</span>
           </button>
-          <button onClick={() => onChange({ ...m, swapped: !m.swapped })} className="btn btn-ghost max-sm:px-3">
+          <button onClick={() => onChange({ ...m, swapped: !m.swapped })} aria-label="Swap sides" className="btn btn-ghost max-sm:px-3.5">
             <ArrowLeftRight size={16} /> <span className="max-sm:hidden">Swap</span>
           </button>
-          {m.rules.setsToWin > 1 && <span className="label ml-1">Set {setNo}</span>}
+          {m.rules.setsToWin > 1 && <span className="ml-1 text-[13px] font-bold text-muted">Set {setNo}</span>}
           <div className="ml-auto flex min-w-0 justify-end gap-1.5 overflow-hidden">
             {m.events.slice(-5).reverse().map((e, i) => (
               <span
                 key={i}
-                className={`whitespace-nowrap rounded-lg border px-2 py-1 text-[10px] font-black tracking-widest ${
+                className={`whitespace-nowrap rounded-lg border px-2 py-1.5 text-[13px] font-bold ${
                   e.player === 1 ? 'border-primary/30 text-accent' : 'border-p2/30 text-red-400'
-                } ${i === 0 ? '' : 'opacity-50'} ${i > 0 ? 'max-sm:hidden' : ''}`}
+                } ${i === 0 ? '' : 'opacity-50'} ${i > 0 ? 'max-md:hidden' : ''}`}
               >
                 {SHORT[e.type]} · {names[e.player].split(' ')[0]}
               </span>
@@ -274,7 +248,7 @@ export function RulesPicker({
           key={o}
           onClick={() => set(o)}
           className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition ${
-            o === cur ? 'bg-primary text-white shadow shadow-primary/30' : 'text-muted hover:text-white'
+            o === cur ? 'bg-primary text-white shadow shadow-primary/30' : 'text-muted hover:text-ink'
           }`}
         >
           {label(o)}
@@ -294,18 +268,18 @@ export function RulesPicker({
 /** Thin bar above the scorer: back link, match info, right slot. */
 export function ScorerHeader({ back, backLabel, info, right }: { back: string; backLabel: string; info: React.ReactNode; right?: React.ReactNode }) {
   return (
-    <div className="flex shrink-0 items-center gap-3 px-4 py-3 compact:gap-2 compact:px-3 compact:py-2">
+    <div className="flex shrink-0 items-center gap-3 px-[max(1rem,env(safe-area-inset-left))] py-2 pr-[max(1rem,env(safe-area-inset-right))] compact:gap-2">
       <a
         href={back}
         onClick={(e) => {
           if (document.body.dataset.scoring === '1' && !confirm('Leave this match? The score so far stays saved on this device.')) e.preventDefault();
         }}
-        className="label shrink-0 hover:text-white"
+        className="shrink-0 py-2 text-[13px] font-bold text-muted hover:text-ink"
       >
         ← {backLabel}
       </a>
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap">{info}</div>
-      {right && <div className="ml-auto shrink-0 max-md:hidden">{right}</div>}
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap [&_.label]:text-[13px] [&_.label]:tracking-normal [&_.label]:normal-case [&>span:not(.font-display)]:text-[13px]">{info}</div>
+      {right && <div className="ml-auto shrink-0 max-md:hidden [&_span]:text-[13px]">{right}</div>}
     </div>
   );
 }
@@ -324,7 +298,7 @@ export function SignOffPicker({ value, onChange }: { value: SignOffMode; onChang
       <div className="inline-flex rounded-xl border border-border bg-card p-1">
         {SIGNOFF.map((o) => (
           <button type="button" key={o.v} onClick={() => onChange(o.v)}
-            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition ${o.v === value ? 'bg-primary text-white shadow shadow-primary/30' : 'text-muted hover:text-white'}`}>
+            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition ${o.v === value ? 'bg-primary text-white shadow shadow-primary/30' : 'text-muted hover:text-ink'}`}>
             {o.label}
           </button>
         ))}

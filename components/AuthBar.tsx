@@ -58,11 +58,11 @@ export function AuthBar({ me }: { me: Me | null }) {
   if (me.ref)
     return (
       <div className="flex items-center gap-2 text-xs">
-        <span className={`rounded-full border px-3 py-1 font-black uppercase tracking-widest text-[10px] ${me.allowed ? 'border-primary/30 bg-primary/10 text-accent' : 'border-border bg-card text-muted'}`}>
+        <span className={`max-w-[9.5rem] truncate whitespace-nowrap rounded-full border px-3 py-1 font-black uppercase tracking-widest text-[10px] ${me.allowed ? 'border-primary/30 bg-primary/10 text-accent' : 'border-border bg-card text-muted'}`}>
           {me.ref.name} · {ROLE_LABEL[me.ref.role] ?? me.ref.role}
         </span>
         <button
-          className="label hover:text-white"
+          className="label whitespace-nowrap hover:text-ink"
           onClick={async () => {
             localStorage.removeItem(ME_KEY);
             if (me.ref?.pass) await fetch('/api/ref-access', { method: 'DELETE' });
@@ -111,7 +111,7 @@ export function StaffSignIn({ next }: { next: string }) {
             <button disabled={busy} className="btn btn-primary !rounded-full !px-3 !py-1.5">Send link</button>
           </>
         )}
-        <button type="button" className="label hover:text-white" onClick={() => { setEmailMode(false); setSent(''); }}>Back</button>
+        <button type="button" className="label hover:text-ink" onClick={() => { setEmailMode(false); setSent(''); }}>Back</button>
       </form>
     );
 
@@ -127,7 +127,7 @@ export function StaffSignIn({ next }: { next: string }) {
       >
         Discord
       </button>
-      <button className="label whitespace-nowrap hover:text-white" onClick={() => setEmailMode(true)}>or email</button>
+      <button className="label whitespace-nowrap hover:text-ink" onClick={() => setEmailMode(true)}>or email</button>
     </div>
   );
 }

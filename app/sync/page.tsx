@@ -165,7 +165,7 @@ export default function Sync() {
             <label key={m.localId} className="card flex cursor-pointer items-center gap-3 px-4 py-3 has-[:checked]:border-primary/40">
               <input type="checkbox" checked={selected.has(m.localId)} className="h-5 w-5 accent-[#7c3aed]"
                 onChange={(e) => setSelected((s) => { const n = new Set(s); if (e.target.checked) n.add(m.localId); else n.delete(m.localId); return n; })} />
-              <span className="min-w-0 flex-1 truncate font-bold">{m.p1Name} <span className="text-[10px] font-black tracking-widest text-zinc-600">VS</span> {m.p2Name}</span>
+              <span className="min-w-0 flex-1 truncate font-bold">{m.p1Name} <span className="text-[10px] font-black tracking-widest text-faint">VS</span> {m.p2Name}</span>
               <span className="shrink-0 text-[11px] text-muted">
                 {[m.label, new Date(m.startedAt).toLocaleString('en-NZ', { weekday: 'short', hour: 'numeric', minute: '2-digit' }), m.pushed && 'result sent'].filter(Boolean).join(' · ')}
               </span>
@@ -263,7 +263,7 @@ export default function Sync() {
                               Also send this result to the bracket
                             </label>
                           )}
-                          {good && <button type="button" onClick={toggle} className="label hover:text-white">Done</button>}
+                          {good && <button type="button" onClick={toggle} className="label hover:text-ink">Done</button>}
                         </div>
                       )}
                     </div>

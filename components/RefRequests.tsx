@@ -5,14 +5,14 @@ import { useEffect, useState } from 'react';
 interface Req { id: string; name: string; status: 'pending' | 'approved'; is_remote: boolean; created_at: string }
 
 /** Organiser view: approve / deny temp and remote refs, revoke today's passes. */
-export function RefRequests() {
+export function RefRequests({ onCount }: { onCount?: (n: number) => void } = {}) {
   const [reqs, setReqs] = useState<Req[] | null>(null);
   const [busy, setBusy] = useState('');
 
   const load = () =>
     fetch('/api/ref-access/requests', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : { requests: [] }))
-      .then((j) => setReqs(j.requests ?? []))
+      .then((j) => { setReqs(j.requests ?? []); onCount?.((j.requests ?? []).filter((r: Req) => r.status === 'pending').length); })
       .catch(() => {});
 
   useEffect(() => {

@@ -68,7 +68,7 @@ function RefAccess() {
             <p className="mt-1 text-sm text-muted">Hi {s.name}, ask an organiser to approve your {kind} request on their device.</p>
           </div>
           <span className="inline-block rounded-full border border-yellow-500/30 bg-yellow-500/10 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-yellow-300">Pending</span>
-          <div><button onClick={cancel} className="label hover:text-white">Cancel request</button></div>
+          <div><button onClick={cancel} className="label hover:text-ink">Cancel request</button></div>
         </section>
       ) : s.status === 'approved' ? (
         <section className="card space-y-4 p-6 text-center">
@@ -78,7 +78,7 @@ function RefAccess() {
             <p className="mt-1 text-sm text-muted">Approved as a {kind} on this device for today.</p>
           </div>
           <Link href={safeNext} className="btn btn-primary w-full py-3.5">Start reffing</Link>
-          <button onClick={cancel} className="label hover:text-white">Sign out</button>
+          <button onClick={cancel} className="label hover:text-ink">Sign out</button>
         </section>
       ) : (
         <section className="card space-y-4 p-5">
@@ -100,7 +100,7 @@ function RefAccess() {
             <button disabled={busy} className="btn btn-primary w-full py-3.5">{busy ? 'Sending…' : remote ? 'Sign in' : 'Ask for temp ref access'}</button>
             {err && <p className="text-sm text-red-300">{err}</p>}
           </form>
-          <button type="button" onClick={() => { setRemote(!remote); setErr(''); }} className="label w-full text-center hover:text-white">
+          <button type="button" onClick={() => { setRemote(!remote); setErr(''); }} className="label w-full text-center hover:text-ink">
             {remote ? 'No account? Ref as a temp ref' : 'Have an account? Use your username'}
           </button>
         </section>

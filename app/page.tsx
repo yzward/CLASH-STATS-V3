@@ -1,5 +1,5 @@
 'use client';
-import { ChevronRight, Download, RefreshCw, Swords, WifiOff } from 'lucide-react';
+import { ChevronRight, Download, RefreshCw, ShieldCheck, Swords, UserCheck, WifiOff } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -8,6 +8,7 @@ import { PageHeader, Pill } from '@/components/ui';
 import { RefRequests } from '@/components/RefRequests';
 import { HeldResults } from '@/components/HeldResults';
 import { EventPicker } from '@/components/EventPicker';
+import { TodayCard } from '@/components/TodayCard';
 import { allMatches } from '@/lib/store';
 
 const RECENT = 'clash-ref:recent';
@@ -18,6 +19,8 @@ export default function Home() {
   const [value, setValue] = useState('');
   const [recent, setRecent] = useState<{ id: string; name: string }[]>([]);
   const [pending, setPending] = useState(0);
+  const [toApprove, setToApprove] = useState(0);
+  const [refReqs, setRefReqs] = useState(0);
 
   useEffect(() => {
     try { setRecent(JSON.parse(localStorage.getItem(RECENT) ?? '[]')); } catch {}
@@ -34,25 +37,46 @@ export default function Home() {
   }
 
   return (
-    <main className="mx-auto max-w-lg space-y-6 p-5 pt-6">
+    <main className="mx-auto max-w-lg space-y-5 p-5 pt-[max(1.5rem,env(safe-area-inset-top))]">
       <PageHeader right={<AuthBar me={me} />} />
 
-      <div className="pt-4">
-        <p className="label text-accent">
+      <div className="pt-2">
+        <p className="text-[13px] font-bold text-accent">
           {me?.allowed ? `Tournament mode · ${me.ref?.role.replace('_', ' ')}${me.cached ? ' · offline, saved role' : ''}` : 'Clash League NZ'}
         </p>
         <h1 className="mt-1 font-display text-4xl font-black italic leading-none tracking-tight">Event day scorer</h1>
-        <p className="mt-2 text-sm text-muted">For refs and organisers. Works with Challonge, the Clash Engine, or no wifi at all.</p>
       </div>
 
-      {me?.canApprove && <><RefRequests /><HeldResults /></>}
+      {me?.allowed && <TodayCard />}
+
+      {/* Quick tiles: what needs you, then the two device tools. */}
+      <div className="grid grid-cols-2 gap-3">
+        {me?.canApprove && (
+          <Tile href="#approve" icon={<ShieldCheck size={18} />} title="Approvals" sub={toApprove ? `${toApprove} waiting` : 'All clear'} badge={toApprove} />
+        )}
+        {me?.canApprove && (
+          <Tile href="#refs" icon={<UserCheck size={18} />} title="Refs" sub={refReqs ? `${refReqs} waiting` : 'None waiting'} badge={refReqs} />
+        )}
+        <Tile href="/offline" icon={<WifiOff size={18} />} title="Offline" sub="Score with no wifi" />
+        {me?.canSync || me?.canExport ? (
+          <Tile href="/sync" icon={me?.canSync ? <RefreshCw size={18} /> : <Download size={18} />} title={me?.canSync ? 'Sync device' : 'Export'}
+            sub={pending ? `${pending} on this device` : 'Nothing to send'} badge={pending} />
+        ) : null}
+      </div>
+
+      {me?.canApprove && (
+        <>
+          <div id="refs" className="scroll-mt-4"><RefRequests onCount={setRefReqs} /></div>
+          <div id="approve" className="scroll-mt-4"><HeldResults onCount={setToApprove} /></div>
+        </>
+      )}
 
       <section className="card space-y-4 p-5">
         <div className="flex items-center gap-3">
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/15 text-accent"><Swords size={20} /></span>
           <div>
-            <h2 className="text-lg font-black italic">Online</h2>
-            <p className="text-xs text-muted">Pull matches, push results, save stats.</p>
+            <h2 className="text-lg font-black italic">{me?.allowed ? 'All events' : 'Online'}</h2>
+            <p className="text-[13px] text-muted">Pull matches, push results, save stats.</p>
           </div>
         </div>
         {me?.allowed ? (
@@ -60,14 +84,14 @@ export default function Home() {
             <EventPicker />
             <form onSubmit={go} className="space-y-2">
               <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Or paste a Challonge / Clash Engine link" className="field" />
-              <button className="btn btn-primary w-full py-3.5">Open event</button>
+              <button className="btn btn-primary min-h-12 w-full">Open event</button>
             </form>
             {recent.length > 0 && (
               <div className="space-y-1.5">
                 <p className="label">Recent</p>
                 {recent.map((r) => (
                   <Link key={r.id} href={`/e/${encodeURIComponent(r.id)}`}
-                    className="flex items-center gap-2 rounded-xl border border-border bg-raised px-3 py-2.5 text-sm font-semibold hover:border-primary/40">
+                    className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-raised px-3 py-2.5 text-sm font-semibold hover:border-primary/40">
                     <span className="min-w-0 flex-1 truncate">{r.name}</span>
                     <Pill>{r.id.startsWith('e:') ? 'Engine' : 'Challonge'}</Pill>
                     <ChevronRight size={16} className="text-muted" />
@@ -83,26 +107,19 @@ export default function Home() {
           </p>
         )}
       </section>
-
-      <Link href="/offline" className="card group flex items-center gap-3 p-5 hover:border-primary/40">
-        <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/5 text-white"><WifiOff size={20} /></span>
-        <div className="flex-1">
-          <h2 className="text-lg font-black italic">Offline scorer</h2>
-          <p className="text-xs text-muted">No sign in, no wifi. Type names, score, sync or export later.</p>
-        </div>
-        <ChevronRight className="text-muted transition group-hover:translate-x-0.5 group-hover:text-white" />
-      </Link>
-
-      {(me?.canSync || me?.canExport) && <Link href="/sync" className="card group flex items-center gap-3 p-5 hover:border-primary/40">
-        <span className="grid h-10 w-10 place-items-center rounded-xl bg-white/5 text-white">{me?.canSync ? <RefreshCw size={20} /> : <Download size={20} />}</span>
-        <div className="flex-1">
-          <h2 className="text-lg font-black italic">{me?.canSync ? 'Sync & export' : 'Export'}</h2>
-          <p className="text-xs text-muted">
-            {me?.canSync ? 'Match device scores to the event for approval, or download the Excel sheet.' : 'Download your scores as an Excel sheet to send to an organiser.'}
-          </p>
-        </div>
-        {pending > 0 ? <Pill tone="warn">{pending} {me?.canSync ? 'to sync' : 'to export'}</Pill> : <ChevronRight className="text-muted" />}
-      </Link>}
     </main>
+  );
+}
+
+function Tile({ href, icon, title, sub, badge }: { href: string; icon: React.ReactNode; title: string; sub: string; badge?: number }) {
+  return (
+    <Link href={href} className="card flex min-h-24 flex-col justify-between p-4 transition hover:border-primary/40 active:scale-[0.98]">
+      <div className="flex items-center gap-2">
+        <span className="text-accent">{icon}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-black">{title}</span>
+        {badge ? <span className="grid h-6 min-w-6 place-items-center rounded-full bg-yellow-400 px-1.5 text-xs font-black text-black">{badge}</span> : null}
+      </div>
+      <span className="text-[13px] text-muted">{sub}</span>
+    </Link>
   );
 }

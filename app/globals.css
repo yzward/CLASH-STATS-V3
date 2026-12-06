@@ -23,13 +23,56 @@
   --color-raised: #111113;
   --color-border: #1a1a1a;
   --color-muted: #a1a1aa;
+  --color-faint: #71717a;
+  --color-ink: #fafafa;
   --color-p2: #ef4444;
+}
+
+/* Light mode: the phone's setting by default, or forced from the theme switch (html[data-theme]).
+   Swaps the surfaces and darkens the few light status shades so they stay readable on white. */
+@layer base {
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) {
+  color-scheme: light;
+  --color-background: #f6f5fa;
+  --color-card: #ffffff;
+  --color-raised: #f1eff7;
+  --color-border: #e2dfea;
+  --color-muted: #5f5b6e;
+  --color-faint: #8c889a;
+  --color-ink: #15131c;
+  --color-primary: #7c3aed;
+  --color-accent: #6d28d9;
+  --color-p2: #dc2626;
+  --color-red-200: #991b1b; --color-red-300: #b91c1c; --color-red-400: #c81e1e;
+  --color-yellow-200: #854d0e; --color-yellow-300: #92600a;
+  --color-green-300: #15803d; --color-green-400: #15803d;
+  --color-amber-400: #b45309; --color-amber-500: #b45309; --color-orange-400: #c2410c; --color-orange-500: #c2410c;
+  }
+}
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-background: #f6f5fa;
+  --color-card: #ffffff;
+  --color-raised: #f1eff7;
+  --color-border: #e2dfea;
+  --color-muted: #5f5b6e;
+  --color-faint: #8c889a;
+  --color-ink: #15131c;
+  --color-primary: #7c3aed;
+  --color-accent: #6d28d9;
+  --color-p2: #dc2626;
+  --color-red-200: #991b1b; --color-red-300: #b91c1c; --color-red-400: #c81e1e;
+  --color-yellow-200: #854d0e; --color-yellow-300: #92600a;
+  --color-green-300: #15803d; --color-green-400: #15803d;
+  --color-amber-400: #b45309; --color-amber-500: #b45309; --color-orange-400: #c2410c; --color-orange-500: #c2410c;
+}
 }
 
 @layer base {
   :root { color-scheme: dark; }
   body {
-    @apply bg-background text-white font-sans;
+    @apply bg-background text-ink font-sans;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background-image: radial-gradient(60rem 30rem at 50% -10rem, rgb(124 58 237 / 0.14), transparent 70%);
     background-attachment: fixed;
@@ -48,7 +91,7 @@
   @apply rounded-2xl border border-border bg-card;
 }
 @utility field {
-  @apply w-full rounded-xl border border-border bg-raised px-4 py-3 text-sm font-medium placeholder:text-zinc-600 transition;
+  @apply w-full rounded-xl border border-border bg-raised px-4 py-3 text-sm font-medium placeholder:text-faint transition;
 }
 @utility btn {
   @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-black uppercase tracking-widest transition active:scale-[0.98] disabled:opacity-40;
@@ -57,8 +100,8 @@
   @apply bg-primary text-white shadow-lg shadow-primary/20 hover:bg-primary/85;
 }
 @utility btn-ghost {
-  @apply border border-border bg-card text-muted hover:border-primary/40 hover:text-white;
+  @apply border border-border bg-card text-muted hover:border-primary/40 hover:text-ink;
 }
 @utility btn-gold {
-  @apply bg-amber-400 text-black shadow-lg shadow-amber-400/20 hover:bg-amber-300;
+  @apply bg-[#fbbf24] text-black shadow-lg shadow-amber-400/20 hover:bg-[#fcd34d];
 }
