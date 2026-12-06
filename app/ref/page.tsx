@@ -105,12 +105,14 @@ function RefAccess() {
           </button>
         </section>
       )}
-      {!s?.status || s.status === 'denied' || s.status === 'expired' ? (
-        <section className="space-y-2 rounded-xl border border-border p-4">
-          <p className="text-xs text-muted">Organisers and admins: sign in fully to approve refs and results.</p>
-          <StaffSignIn next={safeNext} />
-        </section>
-      ) : null}
+      {/* Always shown: an organiser may have tried the username sign-in first on this device. */}
+      <section className="card space-y-3 p-5">
+        <div>
+          <h2 className="text-lg font-black italic">Organisers and admins</h2>
+          <p className="text-[13px] text-muted">Sign in with your play.clash account to approve refs, assign matches and accept results.</p>
+        </div>
+        <StaffSignIn next={safeNext} />
+      </section>
     </main>
   );
 }

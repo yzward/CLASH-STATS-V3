@@ -93,7 +93,7 @@ export function StaffSignIn({ next }: { next: string }) {
   if (emailMode)
     return (
       <form
-        className="flex items-center gap-2 text-xs"
+        className="space-y-2"
         onSubmit={async (e) => {
           e.preventDefault();
           setBusy(true);
@@ -103,31 +103,31 @@ export function StaffSignIn({ next }: { next: string }) {
         }}
       >
         {sent ? (
-          <span className="text-muted">{sent}</span>
+          <p className="text-sm text-muted">{sent}</p>
         ) : (
           <>
-            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@email.com"
-              className="w-44 rounded-full border border-border bg-card px-3 py-1.5" />
-            <button disabled={busy} className="btn btn-primary !rounded-full !px-3 !py-1.5">Send link</button>
+            <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email on your play.clash account"
+              autoComplete="email" className="field" />
+            <button disabled={busy} className="btn btn-primary min-h-12 w-full">{busy ? 'Sending…' : 'Email me a sign-in link'}</button>
           </>
         )}
-        <button type="button" className="label hover:text-ink" onClick={() => { setEmailMode(false); setSent(''); }}>Back</button>
+        <button type="button" className="label min-h-11 w-full hover:text-ink" onClick={() => { setEmailMode(false); setSent(''); }}>Back</button>
       </form>
     );
 
   return (
-    <div className="flex min-w-0 items-center gap-2 text-xs">
+    <div className="space-y-2">
       <button
         disabled={busy}
-        className="btn btn-ghost !rounded-full !px-3 !py-1.5 whitespace-nowrap"
+        className="btn min-h-12 w-full bg-[#5865F2] text-white hover:bg-[#4752c4]"
         onClick={async () => {
           setBusy(true);
           await browserClient().auth.signInWithOAuth({ provider: 'discord', options: { redirectTo: redirectTo() } });
         }}
       >
-        Discord
+        {busy ? 'Opening Discord…' : 'Sign in with Discord'}
       </button>
-      <button className="label whitespace-nowrap hover:text-ink" onClick={() => setEmailMode(true)}>or email</button>
+      <button className="btn btn-ghost min-h-12 w-full" onClick={() => setEmailMode(true)}>Sign in with email</button>
     </div>
   );
 }
