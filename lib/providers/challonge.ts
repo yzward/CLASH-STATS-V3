@@ -48,7 +48,8 @@ export async function call<T>(path: string, init: { method?: string; body?: unkn
 function stageOf(round: number, isGroup: boolean, type: string): string {
   if (isGroup) return `Group Round ${round}`;
   if (type === 'swiss' || type === 'round robin') return `Round ${round}`;
-  return round < 0 ? `Losers Round ${-round}` : `Winners Round ${round}`;
+  if (!/double/.test(type)) return `Round ${round}`;
+  return round < 0 ? `Lower Bracket R${-round}` : `Upper Bracket R${round}`;
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -81,12 +82,12 @@ export async function getChallongeEvent(id: string): Promise<EventData> {
     return (a && a.round < 0) || (b && b.round < 0) || (a && b && a.id === b.id) ? 'grand_final' : 'bracket';
   };
 
-  const matches: EventMatch[] = raw.map((m: any) => ({
+  const matches: EventMatch[] = raw.map((m: any) => ({ m, phase: phaseOf(m) })).map(({ m, phase }: { m: any; phase: Phase }) => ({
     id: String(m.id),
     identifier: m.identifier ?? '',
     round: m.round,
-    stage: stageOf(m.round, m.group_id != null, t.tournament_type),
-    phase: phaseOf(m),
+    stage: phase === 'grand_final' ? (/double/.test(t.tournament_type) ? 'Grand Final' : 'Final') : stageOf(m.round, m.group_id != null, t.tournament_type),
+    phase,
     order: m.suggested_play_order ?? null,
     state: m.state as MatchState,
     underway: Boolean(m.underway_at),

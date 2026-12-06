@@ -50,12 +50,12 @@ export function EventPicker() {
 
   return (
     <div className="space-y-2">
-      <p className="label">Pick an event</p>
+      <p className="text-[13px] font-semibold text-muted">Pick an event</p>
       <div className="flex gap-2 overflow-x-auto pb-1">
         {tiles.map((o) => (
           <button key={o.id} type="button"
             onClick={() => { setOrg(o.id); localStorage.setItem('clash-ref:org', o.id); }}
-            className={`flex w-20 shrink-0 flex-col items-center gap-1.5 rounded-xl border p-2 text-center transition ${org === o.id ? 'border-primary bg-primary/10' : 'border-border bg-raised hover:border-primary/40'}`}>
+            className={`flex w-24 shrink-0 flex-col items-center gap-1.5 rounded-xl border p-2 text-center transition ${org === o.id ? 'border-primary bg-primary/10' : 'border-border bg-raised hover:border-primary/40'}`}>
             {o.logo ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={o.logo} alt="" className="h-10 w-10 rounded-lg object-contain" />
@@ -64,7 +64,7 @@ export function EventPicker() {
                 {o.id === OTHER ? '…' : o.name.split(/\s+/).map((w) => w[0]).join('').slice(0, 3).toUpperCase()}
               </span>
             )}
-            <span className="line-clamp-2 text-[10px] font-bold leading-tight">{o.name}</span>
+            <span className="line-clamp-2 text-[13px] font-bold leading-tight">{o.name}</span>
           </button>
         ))}
       </div>
@@ -76,7 +76,7 @@ export function EventPicker() {
             </option>
           ))}
         </select>
-        <button type="button" disabled={!key} onClick={() => router.push(`/e/${encodeURIComponent(key)}`)} className="btn btn-primary shrink-0 px-5">Open</button>
+        <button type="button" disabled={!key} onClick={() => router.push(`/e/${encodeURIComponent(key)}`)} className="btn btn-primary min-h-12 shrink-0 px-5 text-[13px]">Open</button>
       </div>
     </div>
   );

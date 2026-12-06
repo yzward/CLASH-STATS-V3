@@ -6,7 +6,6 @@ import { AuthBar, useMe } from '@/components/AuthBar';
 import { EventSettings } from '@/components/EventSettings';
 import { PageHeader, Pill, SectionTitle } from '@/components/ui';
 import { RefRequests } from '@/components/RefRequests';
-import { HeldResults } from '@/components/HeldResults';
 import { Search, UserCheck, X } from 'lucide-react';
 import { assignRefs, fetchEvent, fetchRefs, matchAction, type AssignRef, type Board as BoardData } from '@/lib/client';
 import { getMatch, onlineId, removeMatch } from '@/lib/store';
@@ -231,7 +230,7 @@ export default function Board() {
         }
       />
 
-      {me?.canApprove && <><RefRequests /><HeldResults /></>}
+      {me?.canApprove && <div className="card p-4 [&:not(:has(*))]:hidden"><RefRequests /></div>}
 
       <EventSettings ev={ev} onSaved={load} flash={flash} />
 

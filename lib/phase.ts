@@ -3,7 +3,7 @@ import type { EventMatch, Phase } from './types';
 
 export const PHASES: { key: Phase; label: string }[] = [
   { key: 'group', label: 'Group stage' },
-  { key: 'bracket', label: 'Bracket' },
+  { key: 'bracket', label: 'Finals' },
   { key: 'grand_final', label: 'Grand final' },
 ];
 

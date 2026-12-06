@@ -1,10 +1,10 @@
 'use client';
-import { ChevronRight, Download, RefreshCw, ShieldCheck, Swords, UserCheck, WifiOff } from 'lucide-react';
+import { Bell, ChevronDown, ChevronRight, CircleCheck, Clock, Download, Link as LinkIcon, RefreshCw, Swords, WifiOff } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
-import { PageHeader, Pill } from '@/components/ui';
+import { PageHeader } from '@/components/ui';
 import { RefRequests } from '@/components/RefRequests';
 import { HeldResults } from '@/components/HeldResults';
 import { EventPicker } from '@/components/EventPicker';
@@ -36,27 +36,76 @@ export default function Home() {
     router.push(`/e/${encodeURIComponent(key)}`);
   }
 
+  const needs = toApprove + refReqs;
+
   return (
     <main className="mx-auto max-w-lg space-y-5 p-5 pt-[max(1.5rem,env(safe-area-inset-top))]">
       <PageHeader right={<AuthBar me={me} />} />
 
-      <div className="pt-2">
-        <p className="text-[13px] font-bold text-accent">
-          {me?.allowed ? `Tournament mode · ${me.ref?.role.replace('_', ' ')}${me.cached ? ' · offline, saved role' : ''}` : 'Clash League NZ'}
+      <div className="pt-1">
+        <p className="text-[13px] font-bold capitalize text-accent">
+          {me?.allowed ? `${me.ref?.role.replace('_', ' ') ?? 'Ref'}${me.cached ? ' · offline, saved role' : ''}` : 'Clash League NZ'}
         </p>
-        <h1 className="mt-1 font-display text-4xl font-black italic leading-none tracking-tight">Event day scorer</h1>
+        <h1 className="mt-1 font-display text-4xl font-black italic leading-none tracking-tight">{me?.canApprove ? 'Event control' : 'Event day scorer'}</h1>
       </div>
 
       {me?.allowed && <TodayCard />}
 
-      {/* Quick tiles: what needs you, then the two device tools. */}
+      {/* Organisers: everything waiting on them in one place, with a calm "all clear" when there's nothing. */}
+      {me?.canApprove && (
+        <section className={`card p-4 ${needs ? 'border-yellow-500/40' : ''}`}>
+          <div className={needs ? 'mb-3 flex items-center gap-2' : 'flex items-center gap-2'}>
+            {needs ? <Bell size={18} className="text-yellow-300" /> : <CircleCheck size={18} className="text-green-300" />}
+            <h2 className="text-[15px] font-black">{needs ? 'Needs you' : 'All clear'}</h2>
+            <span className="ml-auto text-[13px] text-muted">{needs ? `${needs} waiting` : 'No refs or results waiting'}</span>
+          </div>
+          <div className="space-y-5 [&:empty]:hidden">
+            <RefRequests onCount={setRefReqs} />
+            <HeldResults onCount={setToApprove} />
+          </div>
+        </section>
+      )}
+
+      <section className="card space-y-4 p-4">
+        <div className="flex items-center gap-2">
+          <Swords size={18} className="text-accent" />
+          <h2 className="text-[15px] font-black">{me?.allowed ? 'Events' : 'Online scoring'}</h2>
+        </div>
+        {me?.allowed ? (
+          <>
+            {recent.length > 0 && (
+              <div className="space-y-1.5">
+                {recent.slice(0, 3).map((r) => (
+                  <Link key={r.id} href={`/e/${encodeURIComponent(r.id)}`}
+                    className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-raised px-3 py-2.5 text-[15px] font-semibold hover:border-primary/40">
+                    <Clock size={14} className="shrink-0 text-muted" />
+                    <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                    <ChevronRight size={16} className="text-muted" />
+                  </Link>
+                ))}
+              </div>
+            )}
+            <EventPicker />
+            <details className="group">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-[13px] font-semibold text-muted hover:text-ink">
+                <LinkIcon size={14} /> Open from a bracket link
+                <ChevronDown size={14} className="ml-auto transition group-open:rotate-180" />
+              </summary>
+              <form onSubmit={go} className="mt-2 flex gap-2">
+                <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Paste link" aria-label="Bracket link" className="field min-w-0 flex-1" />
+                <button className="btn btn-primary min-h-12 shrink-0 px-5">Open</button>
+              </form>
+            </details>
+          </>
+        ) : (
+          <p className="text-[15px] text-muted">
+            For refs and organisers. {me?.ref ? `Your account (${me.ref.role}) can't score online.` : null}{' '}
+            <Link href="/ref" className="font-semibold text-accent">{me?.ref ? 'Ask an organiser for ref access' : 'Sign in with your username'}</Link>.
+          </p>
+        )}
+      </section>
+
       <div className="grid grid-cols-2 gap-3">
-        {me?.canApprove && (
-          <Tile href="#approve" icon={<ShieldCheck size={18} />} title="Approvals" sub={toApprove ? `${toApprove} waiting` : 'All clear'} badge={toApprove} />
-        )}
-        {me?.canApprove && (
-          <Tile href="#refs" icon={<UserCheck size={18} />} title="Refs" sub={refReqs ? `${refReqs} waiting` : 'None waiting'} badge={refReqs} />
-        )}
         <Tile href="/offline" icon={<WifiOff size={18} />} title="Offline" sub="Score with no wifi" />
         {me?.canSync || me?.canExport ? (
           <Tile href="/sync" icon={me?.canSync ? <RefreshCw size={18} /> : <Download size={18} />} title={me?.canSync ? 'Sync device' : 'Export'}
@@ -64,50 +113,7 @@ export default function Home() {
         ) : null}
       </div>
 
-      {me?.canApprove && (
-        <>
-          <div id="refs" className="scroll-mt-4"><RefRequests onCount={setRefReqs} /></div>
-          <div id="approve" className="scroll-mt-4"><HeldResults onCount={setToApprove} /></div>
-        </>
-      )}
-
-      <section className="card space-y-4 p-5">
-        <div className="flex items-center gap-3">
-          <span className="grid h-10 w-10 place-items-center rounded-xl bg-primary/15 text-accent"><Swords size={20} /></span>
-          <div>
-            <h2 className="text-lg font-black italic">{me?.allowed ? 'All events' : 'Online'}</h2>
-            <p className="text-[13px] text-muted">Pull matches, push results, save stats.</p>
-          </div>
-        </div>
-        {me?.allowed ? (
-          <>
-            <EventPicker />
-            {me.canApprove && <TestEventButton onMade={(key) => router.push(`/e/${encodeURIComponent(key)}`)} />}
-            <form onSubmit={go} className="space-y-2">
-              <input value={value} onChange={(e) => setValue(e.target.value)} placeholder="Or paste a Challonge / Clash Engine link" className="field" />
-              <button className="btn btn-primary min-h-12 w-full">Open event</button>
-            </form>
-            {recent.length > 0 && (
-              <div className="space-y-1.5">
-                <p className="label">Recent</p>
-                {recent.map((r) => (
-                  <Link key={r.id} href={`/e/${encodeURIComponent(r.id)}`}
-                    className="flex min-h-12 items-center gap-2 rounded-xl border border-border bg-raised px-3 py-2.5 text-sm font-semibold hover:border-primary/40">
-                    <span className="min-w-0 flex-1 truncate">{r.name}</span>
-                    <Pill>{r.id.startsWith('e:') ? 'Engine' : 'Challonge'}</Pill>
-                    <ChevronRight size={16} className="text-muted" />
-                  </Link>
-                ))}
-              </div>
-            )}
-          </>
-        ) : (
-          <p className="text-sm text-muted">
-            For refs and organisers. {me?.ref ? `Your account (${me.ref.role}) can't score online.` : null}{' '}
-            <Link href="/ref" className="font-semibold text-accent">{me?.ref ? 'Ask an organiser for ref access' : 'Sign in with your username'}</Link>.
-          </p>
-        )}
-      </section>
+      {me?.canApprove && <TestEventButton onMade={(key) => router.push(`/e/${encodeURIComponent(key)}`)} />}
     </main>
   );
 }

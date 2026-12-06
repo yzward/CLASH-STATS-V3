@@ -19,7 +19,7 @@ export function PageHeader({
   return (
     <header className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <Link href="/" className="flex shrink-0 items-center gap-2.5">
+        <Link href="/" className="flex min-h-11 shrink-0 items-center gap-2.5">
           <Logo className="h-6 w-auto text-ink" />
           <span className="font-display text-sm font-black italic tracking-tight">REF</span>
         </Link>
