@@ -18,6 +18,8 @@ export interface WbMatch {
   score2: number | string;
   winner: string;
   status: string;
+  /** The ref's note, if any. */
+  notes?: string;
   /** Finish log; for PEN/WRN, `player` is who committed it. */
   points: { at: string; set: number; player: 1 | 2; finish: Fin }[];
 }
@@ -28,10 +30,10 @@ const time = (s: string) => (s ? new Date(s).toLocaleString('en-NZ') : '');
 /** Same four tabs as the original Clash Stats V3 "Export to Sheet". */
 export function workbook(list: WbMatch[]) {
   const results: Cell[][] = [
-    ['Date', 'Event', 'Round', 'Player 1', 'Score 1', ...FIN.map((f) => `P1 ${f}`), 'Player 2', 'Score 2', ...FIN.map((f) => `P2 ${f}`), 'Winner', 'Referee', 'Status'],
+    ['Date', 'Event', 'Round', 'Player 1', 'Score 1', ...FIN.map((f) => `P1 ${f}`), 'Player 2', 'Score 2', ...FIN.map((f) => `P2 ${f}`), 'Winner', 'Referee', 'Status', 'Notes'],
     ...list.map((m) => [
       time(m.playedAt), m.event, m.label, m.p1, m.score1, ...FIN.map((f) => count(m, 1, f)),
-      m.p2, m.score2, ...FIN.map((f) => count(m, 2, f)), m.winner, m.ref, m.status,
+      m.p2, m.score2, ...FIN.map((f) => count(m, 2, f)), m.winner, m.ref, m.status, m.notes ?? '',
     ]),
   ];
 
@@ -83,6 +85,7 @@ export function fromDevice(m: LocalMatch): WbMatch {
     p1: m.p1Name, p2: m.p2Name,
     score1: single ? last[0] : t.sets1, score2: single ? last[1] : t.sets2,
     winner: t.winner ? (t.winner === 1 ? m.p1Name : m.p2Name) : '',
+    notes: m.refNote?.trim() || undefined,
     status: !m.finishedAt ? 'In progress' : m.statsSaved ? (m.note ?? 'Synced') : m.pushed ? 'Result sent' : 'Not synced',
     points: withSets(m.events, m.rules).map((e) => ({ at: new Date(e.at).toISOString(), set: e.set, player: e.player, finish: SHORT[e.type as PointType] as Fin })),
   };

@@ -28,7 +28,7 @@ export function ThemeToggle() {
   const Icon = mode === 'light' ? Sun : mode === 'dark' ? Moon : Monitor;
   return (
     <button onClick={next} aria-label={LABEL[mode]} title={LABEL[mode]}
-      className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-border bg-card text-muted hover:text-ink">
+      className="grid h-11 w-11 shrink-0 place-items-center rounded-full border border-border bg-card text-muted hover:text-ink">
       <Icon size={16} />
     </button>
   );

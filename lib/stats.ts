@@ -27,7 +27,7 @@ export type StatsResult = { status: 'saved' | 'held' | 'already_saved'; matchId:
 export const HELD_NOTE = 'Clash Ref · awaiting approval';
 
 /** CSP tournaments row linked to this Challonge event / engine bracket, if any. */
-async function tournamentFor(ev: EventData | null): Promise<string | null> {
+export async function tournamentFor(ev: EventData | null): Promise<string | null> {
   if (!ev) return null;
   const db = adminClient();
   if (ev.source === 'engine') {

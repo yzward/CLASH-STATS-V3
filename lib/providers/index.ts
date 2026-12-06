@@ -28,10 +28,14 @@ export async function findMatch(key: string, matchId: string): Promise<{ ev: Eve
   return { ev, match };
 }
 
-export async function claim(ev: EventData, match: EventMatch) {
+/** Mark the match underway on Challonge. `mine` = Clash Ref already gave this ref the match, so underway is fine. */
+export async function claim(ev: EventData, match: EventMatch, mine = false) {
   if (!ev.canClaim) return;
   if (match.state !== 'open') throw new HttpError(409, 'Match is not ready to play');
-  if (match.underway) throw new HttpError(409, 'Another ref already has this match');
+  if (match.underway) {
+    if (mine) return;
+    throw new HttpError(409, 'Another ref already has this match');
+  }
   await challonge.claim(ev.sourceId, match.id);
   forget(cacheKey(ev.key));
 }

@@ -1,4 +1,5 @@
 import { refTag, requireRef } from '@/lib/auth';
+import { holderKey, holdsFor } from '@/lib/holds';
 import { HttpError, errorResponse } from '@/lib/http';
 import { findMatch, report } from '@/lib/providers';
 import { parseMatchBody } from '@/lib/parse';
@@ -18,6 +19,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string; mi
     const r = reportFor(events, rules); // the server works the score out itself from the point log
     if (!r) throw new HttpError(400, 'Match is not finished');
     const { ev, match } = await findMatch(id, decodeURIComponent(mid));
+    // Someone else has this match (grabbed or assigned): don't let a second device report over them. Organisers can.
+    if (!ref.perms.approve) {
+      const h = (await holdsFor(ev).catch(() => ({} as Awaited<ReturnType<typeof holdsFor>>)))[match.id];
+      if (h && h.holder !== holderKey(ref) && match.state === 'open')
+        throw new HttpError(409, `${h.name || 'Another ref'} has this match. Ask them or an organiser to release it.`);
+    }
 
     await report(ev, match, r, refTag(ref));
 

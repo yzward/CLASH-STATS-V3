@@ -19,7 +19,7 @@ export function PageHeader({
   return (
     <header className="space-y-4">
       <div className="flex items-center justify-between gap-3">
-        <Link href="/" className="flex items-center gap-2.5">
+        <Link href="/" className="flex shrink-0 items-center gap-2.5">
           <Logo className="h-6 w-auto text-ink" />
           <span className="font-display text-sm font-black italic tracking-tight">REF</span>
         </Link>
@@ -46,9 +46,9 @@ export function PageHeader({
 export function SectionTitle({ children, count, right }: { children: React.ReactNode; count?: number; right?: React.ReactNode }) {
   return (
     <div className="flex items-center gap-2">
-      <h2 className="label whitespace-nowrap">{children}</h2>
+      <h2 className="label whitespace-nowrap !text-[13px]">{children}</h2>
       {count !== undefined && (
-        <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-black text-accent">{count}</span>
+        <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[13px] font-black leading-none text-accent">{count}</span>
       )}
       {right && <div className="ml-auto">{right}</div>}
     </div>

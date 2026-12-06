@@ -23,6 +23,8 @@ export interface LocalMatch {
   /** Stats written to CSP. */
   statsSaved: boolean;
   note?: string;
+  /** The ref's own note on the match (replays, broken parts…). Goes into the Excel export. */
+  refNote?: string;
   /** Automatic resend attempts for an online result that failed to send. */
   tries?: number;
   /** Player sign-off on the result, when the device has it turned on. */

@@ -57,12 +57,12 @@ export function AuthBar({ me }: { me: Me | null }) {
 
   if (me.ref)
     return (
-      <div className="flex items-center gap-2 text-xs">
-        <span className={`max-w-[9.5rem] truncate whitespace-nowrap rounded-full border px-3 py-1 font-black uppercase tracking-widest text-[10px] ${me.allowed ? 'border-primary/30 bg-primary/10 text-accent' : 'border-border bg-card text-muted'}`}>
+      <div className="flex min-w-0 items-center gap-2 text-xs">
+        <span className={`min-w-0 max-w-[9.5rem] truncate whitespace-nowrap rounded-full border px-3 py-1 font-black uppercase tracking-widest text-[11px] max-sm:max-w-[6.5rem] ${me.allowed ? 'border-primary/30 bg-primary/10 text-accent' : 'border-border bg-card text-muted'}`}>
           {me.ref.name} · {ROLE_LABEL[me.ref.role] ?? me.ref.role}
         </span>
         <button
-          className="label whitespace-nowrap hover:text-ink"
+          className="label -my-3 min-h-11 whitespace-nowrap px-1 hover:text-ink"
           onClick={async () => {
             localStorage.removeItem(ME_KEY);
             if (me.ref?.pass) await fetch('/api/ref-access', { method: 'DELETE' });
@@ -116,7 +116,7 @@ export function StaffSignIn({ next }: { next: string }) {
     );
 
   return (
-    <div className="flex items-center gap-2 text-xs">
+    <div className="flex min-w-0 items-center gap-2 text-xs">
       <button
         disabled={busy}
         className="btn btn-ghost !rounded-full !px-3 !py-1.5 whitespace-nowrap"

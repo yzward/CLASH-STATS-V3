@@ -198,6 +198,17 @@ export function Scorer({
                   </p>
                 )}
                 {so?.mode === 'admin' && <p className="w-full text-xs font-semibold text-yellow-300">An organiser accepts this result before it counts for stats.</p>}
+                <label className="w-full">
+                  <span className="label !text-[13px]">Notes for the organiser (optional, goes in the Excel export)</span>
+                  <textarea
+                    value={m.refNote ?? ''}
+                    maxLength={300}
+                    rows={2}
+                    onChange={(e) => onChange({ ...m, refNote: e.target.value })}
+                    placeholder="e.g. replayed a launch, part broke in set 2"
+                    className="field mt-1 min-h-12 text-[15px]"
+                  />
+                </label>
                 {finishPanel(t, scoresCsv(t, m.rules).csv)}
               </>
             )}

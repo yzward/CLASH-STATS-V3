@@ -56,3 +56,15 @@ export interface ReportInput {
   points2: number;
   setsToWin: number;
 }
+
+/** Who has a bracket match (CSP matches.ref_id / status 'grabbed', or a temp ref in Clash Ref's note). */
+export interface Hold {
+  /** 'p:<player id>' or 't:<temp ref pass id>' */
+  holder: string;
+  name: string;
+  /** Put on this ref by an organiser (vs grabbed by the ref themselves). */
+  assigned: boolean;
+  status: string;
+  /** Last change to the match row, for spotting grabs nobody is scoring. */
+  since: string;
+}

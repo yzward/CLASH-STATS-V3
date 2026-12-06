@@ -5,9 +5,9 @@ import { useEffect, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
 import { Scorer, ScorerHeader } from '@/components/Scorer';
 import { Pill } from '@/components/ui';
-import { fetchEvent, matchAction, submitMatch } from '@/lib/client';
+import { fetchEvent, matchAction, submitMatch, type Board } from '@/lib/client';
 import { getDeviceRules, getMatch, getRefName, onlineId, putMatch, type LocalMatch } from '@/lib/store';
-import type { EventData, EventMatch } from '@/lib/types';
+import type { EventMatch } from '@/lib/types';
 
 export default function OnlineScorer() {
   const params = useParams<{ id: string; mid: string }>();
@@ -15,7 +15,9 @@ export default function OnlineScorer() {
   const mid = decodeURIComponent(params.mid);
   const router = useRouter();
   const me = useMe();
-  const [ev, setEv] = useState<EventData | null>(null);
+  const [ev, setEv] = useState<Board | null>(null);
+  /** Grabbed on this visit (some brackets have no lock to show for it). */
+  const [started, setStarted] = useState(false);
   const [m, setM] = useState<LocalMatch | null>(null);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -101,7 +103,18 @@ export default function OnlineScorer() {
   if (!match.p1 || !match.p2) return notice(<p>Still waiting on earlier results.</p>);
   if (!m) return notice(<p className="label animate-pulse">Loading…</p>);
 
-  if (ev.canClaim && !match.underway && !m.events.length && match.state === 'open')
+  const hold = ev.holds?.[mid];
+  const mine = hold?.holder === ev.me;
+  // Someone else has it (grabbed or assigned). Organisers take over from the board, so nobody's moved by accident.
+  if (hold && !mine && !m.events.length && match.state === 'open')
+    return notice(
+      <p className="text-sm">
+        <b>{hold.name || 'Another ref'}</b> {hold.assigned ? 'is assigned to' : 'has'} this match.{' '}
+        <span className="text-muted">{ev.canAssign ? 'Take it over from the board if you need to.' : 'Ask them or an organiser to release it.'}</span>
+      </p>,
+    );
+
+  if (!mine && !started && !m.events.length && match.state === 'open' && !(ev.canClaim && match.underway))
     return notice(
       <button
         disabled={busy}
@@ -109,6 +122,7 @@ export default function OnlineScorer() {
           setBusy(true);
           try {
             await matchAction(key, mid, 'claim');
+            setStarted(true);
             setEv(await fetchEvent(key));
           } catch (e) {
             setErr((e as Error).message);
