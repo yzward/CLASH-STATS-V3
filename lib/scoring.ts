@@ -125,6 +125,9 @@ export function reportFor(events: ScoreEvent[], rules: MatchRules) {
   const t = tally(events, rules);
   if (!t.finished || !t.winner) return null;
   const s = scoresCsv(t, rules);
-  const [points1, points2] = totalPoints(t);
+  // Points as CSP and the bracket record them: each set capped at the point cap (an Xtreme at 4 counts as 5).
+  // Every finish is still logged separately, so EXT/OVR/etc. counts are unaffected.
+  const points1 = t.setScores.reduce((n, [a]) => n + Math.min(a, rules.pointCap), 0);
+  const points2 = t.setScores.reduce((n, [, b]) => n + Math.min(b, rules.pointCap), 0);
   return { winner: t.winner, score1: s.score1, score2: s.score2, csv: s.csv, points1, points2, setsToWin: rules.setsToWin, tally: t };
 }
