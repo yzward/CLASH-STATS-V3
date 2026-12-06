@@ -11,7 +11,7 @@ export async function GET() {
     const db = adminClient();
     const since = new Date(Date.now() - PASS_HOURS * 3600_000).toISOString();
     const [roles, passes] = await Promise.all([
-      db.from('user_roles').select('player_id, roles(permissions), players(display_name, deleted_at)'),
+      db.from('user_roles').select('player_id, roles(permissions), players!user_roles_player_id_fkey(display_name, deleted_at)'),
       db.from('temp_ref_requests').select('id, name, is_remote, linked_player_id').eq('status', 'approved').gte('updated_at', since),
     ]);
     if (roles.error) throw roles.error;

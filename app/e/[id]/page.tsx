@@ -3,14 +3,13 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
-import { RulesPicker, SignOffSetting } from '@/components/Scorer';
+import { EventSettings } from '@/components/EventSettings';
 import { PageHeader, Pill, SectionTitle } from '@/components/ui';
 import { RefRequests } from '@/components/RefRequests';
 import { HeldResults } from '@/components/HeldResults';
 import { Search, UserCheck, X } from 'lucide-react';
-import { assignRefs, fetchEvent, fetchRefs, matchAction, saveEventRules, type AssignRef, type Board as BoardData } from '@/lib/client';
-import type { MatchRules } from '@/lib/scoring';
-import { getMatch, onlineId } from '@/lib/store';
+import { assignRefs, fetchEvent, fetchRefs, matchAction, type AssignRef, type Board as BoardData } from '@/lib/client';
+import { getMatch, onlineId, removeMatch } from '@/lib/store';
 import type { EventMatch, Hold } from '@/lib/types';
 
 const POLL_MS = 15000;
@@ -29,7 +28,6 @@ export default function Board() {
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<string | null>(null);
-  const [rules, setRules] = useState<MatchRules | null>(null);
   const [showDone, setShowDone] = useState(false);
   const [toast, setToast] = useState('');
   const [assigning, setAssigning] = useState(false);
@@ -75,25 +73,11 @@ export default function Board() {
     return () => clearInterval(t);
   }, [load]);
 
-  // Rules come from the event (set by an organiser), so every ref's device scores the same way.
-  useEffect(() => {
-    if (ev?.rules.pointCap && ev.rules.setsToWin) setRules({ pointCap: ev.rules.pointCap, setsToWin: ev.rules.setsToWin });
-  }, [ev?.rules.pointCap, ev?.rules.setsToWin]);
-
-  async function changeRules(r: MatchRules) {
-    if (!ev) return;
-    const before = rules;
-    setRules(r);
-    try {
-      await saveEventRules(ev.key, r);
-      flash(`Saved: first to ${r.pointCap}${r.setsToWin > 1 ? `, best of ${r.setsToWin * 2 - 1}` : ', 1 set'} for every ref`);
-      await load();
-    } catch (e) {
-      setRules(before);
-      flash((e as Error).message);
-    }
-  }
-
+  /** Points scored on this phone and not sent yet (0 = nothing to resume). */
+  const localPoints = (m: EventMatch) => {
+    const l = ev ? getMatch(onlineId(ev.key, m.id)) : undefined;
+    return l && !l.pushed ? l.events.length : 0;
+  };
   const holdOf = (m: EventMatch): Hold | undefined => ev?.holds?.[m.id];
   const isMine = (m: EventMatch) => !!ev && holdOf(m)?.holder === ev.me;
 
@@ -128,6 +112,8 @@ export default function Board() {
     try {
       await matchAction(ev.key, m.id, action, expect);
       if (action === 'claim') return router.push(scoreUrl(m));
+      // Let go of my own match: drop this phone's unsent copy too, so the card doesn't keep saying "Resume".
+      if (action === 'release' && !expect) removeMatch(onlineId(ev.key, m.id));
       await load();
     } catch (e) {
       flash((e as Error).message);
@@ -247,22 +233,7 @@ export default function Board() {
 
       {me?.canApprove && <><RefRequests /><HeldResults /></>}
 
-      {rules && (
-        <div className="card flex flex-wrap items-center gap-3 p-3">
-          <span className="label !text-[13px]">
-            Match rules · {ev.rulesFrom === 'bracket' ? 'from the bracket' : ev.rulesFrom === 'event' ? 'set by an organiser' : 'default'}
-          </span>
-          {ev.canAssign && ev.rulesFrom !== 'bracket' ? (
-            <>
-              <RulesPicker value={rules} onChange={changeRules} />
-              <SignOffSetting />
-            </>
-          ) : (
-            <Pill tone="primary">First to {rules.pointCap}{rules.setsToWin > 1 ? ` · best of ${rules.setsToWin * 2 - 1}` : ' · 1 set'}</Pill>
-          )}
-          {ev.canAssign && ev.rulesFrom === 'bracket' && <SignOffSetting />}
-        </div>
-      )}
+      <EventSettings ev={ev} onSaved={load} flash={flash} />
 
       <div className="relative">
         <Search size={16} className="absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
@@ -271,7 +242,7 @@ export default function Board() {
 
       {ev.canAssign && (
         <div className="flex items-center justify-between gap-3">
-          <p className="text-[13px] text-muted">{assigning ? 'Pick a ref for each match, then confirm them all at once.' : 'Put refs on matches. They get a pop-up.'}</p>
+          <p className="text-[13px] text-muted">{assigning ? 'Pick a ref for each match, then confirm them all at once.' : ''}</p>
           <button onClick={() => (assigning ? (setAssigning(false), setDraft({})) : startAssigning())} className={`btn min-h-12 shrink-0 text-[13px] ${assigning ? 'btn-ghost' : 'btn-primary'}`}>
             {assigning ? 'Done' : <><UserCheck size={16} /> Assign refs</>}
           </button>
@@ -285,10 +256,10 @@ export default function Board() {
               {assigning ? assignPick(m) : canWrite && (
                 <>
                   <button disabled={busy !== null} onClick={() => act(m, 'claim')} className="btn btn-primary">
-                    {busy === m.id ? '…' : getMatch(onlineId(ev.key, m.id)) ? 'Resume' : 'Start'}
+                    {busy === m.id ? '…' : localPoints(m) ? 'Resume' : 'Start'}
                   </button>
                   <TwoStep id={`rel-${m.id}`} confirm={confirm} setConfirm={setConfirm} busy={busy === m.id}
-                    label={holdOf(m)?.assigned ? 'Back out' : 'Release'} confirmLabel={holdOf(m)?.assigned ? 'Back out? Stays assigned' : 'Release it?'} onConfirm={() => act(m, 'release')} />
+                    label={holdOf(m)?.assigned ? 'Back out' : 'Release'} confirmLabel={localPoints(m) ? `${holdOf(m)?.assigned ? 'Back out' : 'Release'}? Clears the score on this phone` : holdOf(m)?.assigned ? 'Back out? Stays assigned' : 'Release it?'} onConfirm={() => act(m, 'release')} />
                 </>
               )}
             </Card>
@@ -315,7 +286,7 @@ export default function Board() {
                 ) : (
                   // Underway on Challonge with no Clash Ref hold (marked elsewhere): same as before.
                   <>
-                    <Link href={scoreUrl(m)} className="btn btn-primary">{getMatch(onlineId(ev.key, m.id)) ? 'Resume' : 'Score'}</Link>
+                    <Link href={scoreUrl(m)} className="btn btn-primary">{localPoints(m) ? 'Resume' : 'Score'}</Link>
                     {ev.canClaim && (
                       <TwoStep id={`rel-${m.id}`} confirm={confirm} setConfirm={setConfirm} busy={busy === m.id}
                         label="Release" confirmLabel="Release it?" onConfirm={() => act(m, 'release')} />
@@ -333,7 +304,7 @@ export default function Board() {
           <Card key={m.id} m={m} hold={holdOf(m)} me={ev.me} now={now}>
             {assigning ? assignPick(m) : canWrite && (
               <button disabled={busy !== null} onClick={() => act(m, 'claim')} className="btn btn-primary">
-                {busy === m.id ? '…' : getMatch(onlineId(ev.key, m.id)) ? 'Resume' : 'Ref this'}
+                {busy === m.id ? '…' : localPoints(m) ? 'Resume' : 'Ref this'}
               </button>
             )}
           </Card>

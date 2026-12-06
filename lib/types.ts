@@ -9,11 +9,15 @@ export interface Side {
   playerId?: string | null;
 }
 
+export type Phase = 'group' | 'bracket' | 'grand_final';
+
 export interface EventMatch {
   id: string;
   identifier: string;
   round: number;
   stage: string;
+  /** Which part of the event, for stage rules: group stage, main bracket, or grand final. */
+  phase?: Phase;
   order: number | null;
   state: MatchState;
   underway: boolean;

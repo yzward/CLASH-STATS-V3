@@ -1,7 +1,7 @@
 import 'server-only';
 import { HttpError } from '../http';
 import { fetchRetry } from './retry';
-import type { EventData, EventMatch, MatchState, ReportInput } from '../types';
+import type { EventData, EventMatch, MatchState, Phase, ReportInput } from '../types';
 
 const BASE = (process.env.BRACKET_ENGINE_URL ?? process.env.ENGINE_URL ?? 'https://bracket.clash.co.nz').replace(/\/$/, '');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -58,6 +58,8 @@ export async function getEngineEvent(id: string): Promise<EventData> {
         identifier: m.station ? `T${m.station}` : String(m.match_number ?? ''),
         round: m.round,
         stage,
+        // Engine brackets carry their own rules, so this only labels the match.
+        phase: (/swiss|group|robin/i.test(m.stage ?? '') ? 'group' : 'bracket') as Phase,
         order: m.match_number ?? null,
         state,
         underway: m.status === 'in_progress',

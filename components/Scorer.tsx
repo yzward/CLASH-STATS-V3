@@ -22,12 +22,16 @@ export function Scorer({
   onChange,
   header,
   finishPanel,
+  signOffMode,
 }: {
   m: LocalMatch;
   onChange: (m: LocalMatch) => void;
   header: React.ReactNode;
   finishPanel: (t: Tally, csv: string) => React.ReactNode;
+  /** The event's "result accepted by" setting. Without it (offline), this device's setting. */
+  signOffMode?: SignOffMode;
 }) {
+  const [restart, setRestart] = useState(false);
   const t = useMemo(() => tally(m.events, m.rules), [m.events, m.rules]);
   const names = { 1: m.p1Name, 2: m.p2Name } as const;
   const sides: [1 | 2, 1 | 2] = m.swapped ? [2, 1] : [1, 2];
@@ -56,10 +60,14 @@ export function Scorer({
     };
   }, [inProgress]);
 
-  // Snapshot this device's sign-off setting when the match finishes.
+  // Snapshot the sign-off setting when the match finishes. If the organiser changes it before
+  // anyone has answered, follow the change.
   useEffect(() => {
-    if (t.finished && !m.signOff) onChange({ ...m, signOff: { mode: getSignOffMode() } });
-  }, [t.finished]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!t.finished) return;
+    const mode = signOffMode ?? getSignOffMode();
+    const unanswered = m.signOff && m.signOff.p1 === undefined && m.signOff.p2 === undefined;
+    if (!m.signOff || (unanswered && m.signOff.mode !== mode)) onChange({ ...m, signOff: { mode } });
+  }, [t.finished, signOffMode]); // eslint-disable-line react-hooks/exhaustive-deps
   const so = m.signOff;
   const needsPlayers = so?.mode === 'players' && (so.p1 === undefined || so.p2 === undefined);
   const disputed = so?.p1 === false || so?.p2 === false;
@@ -86,7 +94,10 @@ export function Scorer({
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 px-[max(0.5rem,env(safe-area-inset-left))] pb-2 pr-[max(0.5rem,env(safe-area-inset-right))] md:gap-3 md:pb-3">
         {sides.map((p, idx) => {
           const tone = TONE[p];
-          const score = p === 1 ? t.s1 : t.s2;
+          // The bracket and stats only ever get points up to the cap, so that's the big number.
+          // The true total (e.g. an Xtreme at 4 in a first to 5 = 7) is shown small beside it.
+          const raw = p === 1 ? t.s1 : t.s2;
+          const score = Math.min(raw, m.rules.pointCap);
           const sets = p === 1 ? t.sets1 : t.sets2;
           const warns = p === 1 ? t.warn1 : t.warn2;
           const pens = t.finishes[p].Penalty;
@@ -112,9 +123,9 @@ export function Scorer({
                       <span key={i} className={`h-1.5 w-3.5 rounded-full md:w-5 ${i < score ? 'bg-white' : 'bg-white/30'}`} />
                     ))}
                   </div>
-                  {(warns > 0 || pens > 0) && (
+                  {(warns > 0 || pens > 0 || raw > score) && (
                     <p className="mt-1 text-[13px] font-semibold leading-none opacity-90">
-                      {[warns && `${warns} warn`, pens && `${pens} pen`].filter(Boolean).join(' · ')}
+                      {[raw > score && `true score ${raw}`, warns && `${warns} warn`, pens && `${pens} pen`].filter(Boolean).join(' · ')}
                     </p>
                   )}
                 </div>
@@ -169,6 +180,17 @@ export function Scorer({
             </div>
             <button onClick={undo} className="btn btn-ghost py-4 compact:py-3">
               <Undo2 size={16} /> Undo last
+            </button>
+            <button
+              onClick={() => {
+                if (!restart) return setRestart(true);
+                setRestart(false);
+                onChange({ ...m, events: [], redo: [], finishedAt: null, signOff: undefined, startedAt: new Date().toISOString() });
+              }}
+              onBlur={() => setRestart(false)}
+              className={`btn py-4 compact:py-3 ${restart ? 'border border-red-500/40 bg-red-500/15 text-red-400' : 'btn-ghost'}`}
+            >
+              {restart ? 'Clear all points?' : 'Start over'}
             </button>
             {needsPlayers ? (
               <div className="w-full space-y-2 rounded-xl border border-yellow-500/30 bg-yellow-500/[0.06] p-3">
@@ -258,7 +280,7 @@ export function RulesPicker({
           type="button"
           key={o}
           onClick={() => set(o)}
-          className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition ${
+          className={`whitespace-nowrap min-h-10 rounded-lg px-3 py-2 text-[13px] font-black uppercase tracking-wide transition ${
             o === cur ? 'bg-primary text-white shadow shadow-primary/30' : 'text-muted hover:text-ink'
           }`}
         >
@@ -309,7 +331,7 @@ export function SignOffPicker({ value, onChange }: { value: SignOffMode; onChang
       <div className="inline-flex rounded-xl border border-border bg-card p-1">
         {SIGNOFF.map((o) => (
           <button type="button" key={o.v} onClick={() => onChange(o.v)}
-            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[10px] font-black uppercase tracking-widest transition ${o.v === value ? 'bg-primary text-white shadow shadow-primary/30' : 'text-muted hover:text-ink'}`}>
+            className={`whitespace-nowrap min-h-10 rounded-lg px-3 py-2 text-[13px] font-black uppercase tracking-wide transition ${o.v === value ? 'bg-primary text-white shadow shadow-primary/30' : 'text-muted hover:text-ink'}`}>
             {o.label}
           </button>
         ))}

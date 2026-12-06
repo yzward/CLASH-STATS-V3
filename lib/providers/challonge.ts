@@ -1,7 +1,7 @@
 import 'server-only';
 import { HttpError } from '../http';
 import { fetchRetry } from './retry';
-import type { EventData, EventMatch, MatchState, ReportInput } from '../types';
+import type { EventData, EventMatch, MatchState, Phase, ReportInput } from '../types';
 
 const BASE = process.env.CHALLONGE_API_BASE ?? 'https://api.challonge.com/v1';
 
@@ -68,11 +68,25 @@ export async function getChallongeEvent(id: string): Promise<EventData> {
     return { id: String(v?.id ?? pid), name: v?.name ?? `#${pid}` };
   };
 
-  const matches: EventMatch[] = (t.matches ?? []).map(({ match: m }: any) => ({
+  const raw = (t.matches ?? []).map(({ match: m }: any) => m);
+  const byId = new Map<number, any>(raw.map((m: any) => [m.id, m]));
+  const finalRound = Math.max(0, ...raw.filter((m: any) => m.group_id == null).map((m: any) => m.round));
+  const elim = /elimination/.test(t.tournament_type ?? '');
+  const phaseOf = (m: any): Phase => {
+    if (m.group_id != null) return 'group';
+    if (!elim || m.round <= 0) return 'bracket';
+    if (!/double/.test(t.tournament_type)) return m.round === finalRound ? 'grand_final' : 'bracket';
+    // Double elim: the grand final is fed by the losers bracket; the reset is fed twice by the grand final.
+    const a = byId.get(m.player1_prereq_match_id), b = byId.get(m.player2_prereq_match_id);
+    return (a && a.round < 0) || (b && b.round < 0) || (a && b && a.id === b.id) ? 'grand_final' : 'bracket';
+  };
+
+  const matches: EventMatch[] = raw.map((m: any) => ({
     id: String(m.id),
     identifier: m.identifier ?? '',
     round: m.round,
     stage: stageOf(m.round, m.group_id != null, t.tournament_type),
+    phase: phaseOf(m),
     order: m.suggested_play_order ?? null,
     state: m.state as MatchState,
     underway: Boolean(m.underway_at),

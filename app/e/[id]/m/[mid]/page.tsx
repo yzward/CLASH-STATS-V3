@@ -1,12 +1,14 @@
 'use client';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AuthBar, useMe } from '@/components/AuthBar';
 import { Scorer, ScorerHeader } from '@/components/Scorer';
 import { Pill } from '@/components/ui';
 import { fetchEvent, matchAction, submitMatch, type Board } from '@/lib/client';
-import { DEFAULT_RULES, getMatch, getRefName, onlineId, putMatch, type LocalMatch } from '@/lib/store';
+import { rulesFor, rulesSentence, rulesText } from '@/lib/phase';
+import type { MatchRules } from '@/lib/scoring';
+import { getMatch, getRefName, onlineId, putMatch, type LocalMatch } from '@/lib/store';
 import type { EventMatch } from '@/lib/types';
 
 export default function OnlineScorer() {
@@ -25,15 +27,39 @@ export default function OnlineScorer() {
   const match: EventMatch | undefined = ev?.matches.find((x) => x.id === mid);
   const board = `/e/${encodeURIComponent(key)}`;
 
+  const [ruleNote, setRuleNote] = useState('');
+  const mRef = useRef<LocalMatch | null>(null);
+  mRef.current = m;
+
+  /** An organiser changed the rules mid-match: switch this phone over and keep every point scored so far. */
+  function adopt(next: Board) {
+    setEv(next);
+    const cur = mRef.current;
+    const want = rulesFor(next, next.matches.find((x) => x.id === mid));
+    if (!cur || sameRules(cur.rules, want) || cur.pushed) return;
+    const moved = { ...cur, rules: want, finishedAt: null, signOff: undefined, note: undefined };
+    setM(moved);
+    setErr('');
+    if (cur.events.length) {
+      putMatch(moved);
+      setRuleNote(`Rules changed: this match is now ${rulesSentence(want)}. Points so far are kept.`);
+      navigator.vibrate?.(200);
+    }
+  }
+
   useEffect(() => {
-    fetchEvent(key).then(setEv).catch((e) => setErr(e.message));
-  }, [key]);
+    const load = () => fetchEvent(key).then(adopt).catch((e) => setErr(e.message));
+    load();
+    // Follow the organiser's rule changes while scoring.
+    const t = setInterval(() => document.visibilityState === 'visible' && load(), 20000);
+    return () => clearInterval(t);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Load or create this match's device record once we know who's playing.
   useEffect(() => {
     if (!ev || !match?.p1 || !match.p2 || m) return;
     const id = onlineId(ev.key, mid);
-    const evRules = { pointCap: ev.rules.pointCap ?? DEFAULT_RULES.pointCap, setsToWin: ev.rules.setsToWin ?? DEFAULT_RULES.setsToWin };
+    const evRules = rulesFor(ev, match);
     const existing = getMatch(id);
     // Not started yet: pick up the event's current rules (an organiser may have changed them).
     if (existing) return setM(existing.events.length ? existing : { ...existing, rules: evRules });
@@ -69,6 +95,8 @@ export default function OnlineScorer() {
       putMatch({ ...m, finishedAt: new Date().toISOString(), note: (e as Error).message });
       setErr((e as Error).message);
       setBusy(false);
+      // Refused because the rules changed: pick them up now so the ref can keep scoring.
+      fetchEvent(key).then(adopt).catch(() => {});
     }
   }
 
@@ -80,7 +108,7 @@ export default function OnlineScorer() {
         <>
           {match && <span className="font-display text-lg font-black italic">{match.identifier}</span>}
           {match && <span className="label">{match.stage}</span>}
-          {m && <Pill tone="primary">First to {m.rules.pointCap}{m.rules.setsToWin > 1 && ` · Bo${m.rules.setsToWin * 2 - 1}`}</Pill>}
+          {m && <Pill tone="primary">{rulesText(m.rules)}</Pill>}
         </>
       }
       right={<AuthBar me={me} />}
@@ -142,7 +170,18 @@ export default function OnlineScorer() {
     <Scorer
       m={m}
       onChange={update}
-      header={header}
+      signOffMode={ev.signOff}
+      header={
+        <>
+          {header}
+          {ruleNote && (
+            <div role="status" className="flex items-center gap-3 border-b border-primary/40 bg-primary/15 px-4 py-2 text-[13px] font-semibold">
+              <span className="flex-1">{ruleNote}</span>
+              <button onClick={() => setRuleNote('')} className="btn btn-ghost min-h-10 text-[13px]">OK</button>
+            </div>
+          )}
+        </>
+      }
       finishPanel={() => (
         <>
           <button onClick={submit} disabled={busy}
@@ -155,3 +194,5 @@ export default function OnlineScorer() {
     />
   );
 }
+
+const sameRules = (a: MatchRules, b: MatchRules) => a.pointCap === b.pointCap && a.setsToWin === b.setsToWin;

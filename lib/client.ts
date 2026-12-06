@@ -1,7 +1,8 @@
 'use client';
-import type { EventData, EventMatch, Hold } from './types';
+import type { EventData, EventMatch, Hold, Phase } from './types';
+import type { StageRules } from './phase';
 import type { MatchRules, ScoreEvent } from './scoring';
-import { addKnownNames, type SignOff } from './store';
+import { addKnownNames, type SignOff, type SignOffMode } from './store';
 
 async function json<T>(res: Response): Promise<T> {
   const j = await res.json().catch(() => ({}));
@@ -10,13 +11,25 @@ async function json<T>(res: Response): Promise<T> {
 }
 
 /** The board: the bracket plus who has each match. */
-export type Board = EventData & { holds: Record<string, Hold>; me: string; canAssign: boolean; rulesFrom: 'bracket' | 'event' | 'default' };
+export type Board = Omit<EventData, 'rules'> & {
+  /** Always filled in by the server: the event's own rules. */
+  rules: MatchRules;
+  holds: Record<string, Hold>;
+  me: string;
+  canAssign: boolean;
+  rulesFrom: 'bracket' | 'event' | 'default';
+  stageRules: StageRules;
+  signOff: SignOffMode;
+  /** False until tournaments.ref_settings exists (stage rules + sign-off can't be saved). */
+  canSaveSettings: boolean;
+};
 
-export const saveEventRules = (key: string, rules: MatchRules) =>
+/** Event rules (no phase), one stage's rules (phase), clear a stage (phase + clear), or who accepts results. */
+export const saveEventSettings = (key: string, body: Partial<MatchRules> & { phase?: Phase; clear?: true; signOff?: SignOffMode }) =>
   fetch(`/api/t/${encodeURIComponent(key)}/rules`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(rules),
+    body: JSON.stringify(body),
   }).then((r) => json<{ ok: true }>(r));
 
 export const fetchEvent = (key: string) =>

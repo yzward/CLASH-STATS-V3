@@ -55,7 +55,7 @@ export function SectionTitle({ children, count, right }: { children: React.React
   );
 }
 
-export function Pill({ children, tone = 'muted' }: { children: React.ReactNode; tone?: 'muted' | 'good' | 'warn' | 'bad' | 'primary' }) {
+export function Pill({ children, tone = 'muted', big = false }: { children: React.ReactNode; tone?: 'muted' | 'good' | 'warn' | 'bad' | 'primary'; big?: boolean }) {
   const tones = {
     muted: 'bg-white/5 text-muted border-border',
     good: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20',
@@ -64,7 +64,7 @@ export function Pill({ children, tone = 'muted' }: { children: React.ReactNode; 
     primary: 'bg-primary/10 text-accent border-primary/30',
   };
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-widest ${tones[tone]}`}>
+    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 font-black uppercase ${big ? 'py-1 text-[13px] tracking-wide' : 'py-0.5 text-[10px] tracking-widest'} ${tones[tone]}`}>
       {children}
     </span>
   );

@@ -18,6 +18,8 @@ export interface WbMatch {
   score2: number | string;
   winner: string;
   status: string;
+  /** Points as scored when a finish went past the cap (e.g. "6-4"); the scores above are capped. */
+  trueScore?: string;
   /** The ref's note, if any. */
   notes?: string;
   /** Finish log; for PEN/WRN, `player` is who committed it. */
@@ -30,10 +32,10 @@ const time = (s: string) => (s ? new Date(s).toLocaleString('en-NZ') : '');
 /** Same four tabs as the original Clash Stats V3 "Export to Sheet". */
 export function workbook(list: WbMatch[]) {
   const results: Cell[][] = [
-    ['Date', 'Event', 'Round', 'Player 1', 'Score 1', ...FIN.map((f) => `P1 ${f}`), 'Player 2', 'Score 2', ...FIN.map((f) => `P2 ${f}`), 'Winner', 'Referee', 'Status', 'Notes'],
+    ['Date', 'Event', 'Round', 'Player 1', 'Score 1', ...FIN.map((f) => `P1 ${f}`), 'Player 2', 'Score 2', ...FIN.map((f) => `P2 ${f}`), 'Winner', 'True score', 'Referee', 'Status', 'Notes'],
     ...list.map((m) => [
       time(m.playedAt), m.event, m.label, m.p1, m.score1, ...FIN.map((f) => count(m, 1, f)),
-      m.p2, m.score2, ...FIN.map((f) => count(m, 2, f)), m.winner, m.ref, m.status, m.notes ?? '',
+      m.p2, m.score2, ...FIN.map((f) => count(m, 2, f)), m.winner, m.trueScore ?? '', m.ref, m.status, m.notes ?? '',
     ]),
   ];
 
@@ -80,10 +82,13 @@ export function fromDevice(m: LocalMatch): WbMatch {
   const t = tally(m.events, m.rules);
   const last = t.setScores[t.setScores.length - 1] ?? [t.s1, t.s2];
   const single = m.rules.setsToWin === 1;
+  const cap = (n: number) => Math.min(n, m.rules.pointCap);
+  const over = t.setScores.some(([a, b]) => a > m.rules.pointCap || b > m.rules.pointCap);
   return {
     playedAt: m.startedAt, event: m.eventName ?? m.eventKey ?? 'Offline', label: m.label, ref: m.refName,
     p1: m.p1Name, p2: m.p2Name,
-    score1: single ? last[0] : t.sets1, score2: single ? last[1] : t.sets2,
+    score1: single ? cap(last[0]) : t.sets1, score2: single ? cap(last[1]) : t.sets2,
+    trueScore: over ? t.setScores.map(([a, b]) => `${a}-${b}`).join(', ') : undefined,
     winner: t.winner ? (t.winner === 1 ? m.p1Name : m.p2Name) : '',
     notes: m.refNote?.trim() || undefined,
     status: !m.finishedAt ? 'In progress' : m.statsSaved ? (m.note ?? 'Synced') : m.pushed ? 'Result sent' : 'Not synced',

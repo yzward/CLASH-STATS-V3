@@ -13,7 +13,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ id: string }> 
     // Holds are read fresh every poll: they change faster than the bracket.
     const [holds, r] = await Promise.all([holdsFor(ev).catch(() => ({})), eventRules(ev)]);
     // rules are always filled in: refs score with exactly these, organisers change them.
-    return Response.json({ ...ev, rules: r.rules, rulesFrom: r.from, holds, me: holderKey(ref), canAssign: ref.perms.approve && !ref.passId });
+    return Response.json({ ...ev, rules: r.rules, rulesFrom: r.from, stageRules: r.stageRules, signOff: r.signOff, canSaveSettings: r.canSaveSettings, holds, me: holderKey(ref), canAssign: ref.perms.approve && !ref.passId });
   } catch (e) {
     return errorResponse(e);
   }
