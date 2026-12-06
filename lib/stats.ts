@@ -113,8 +113,21 @@ export async function saveStats(input: StatsInput): Promise<StatsResult> {
     matchId = existing.id;
   } else {
     const { data, error } = await db.from('matches').insert(row).select('id').single();
-    if (error) throw new HttpError(500, error.message);
-    matchId = data.id;
+    if (error?.code === '23505' && match && ev) {
+      // Another device created this bracket match's row a moment ago (CSP has a unique index per bracket match):
+      // treat it as the existing row instead of failing.
+      const col = ev.source === 'engine' ? 'bracket_match_id' : 'challonge_match_id';
+      let q = db.from('matches').select('id, status').eq(col, match.id);
+      if (ev.source === 'challonge') q = tournamentId ? q.eq('tournament_id', tournamentId) : q.is('tournament_id', null);
+      const { data: other } = await q.maybeSingle();
+      if (!other) throw new HttpError(409, 'Saved by another device, try again');
+      const { count } = await db.from('finish_events').select('id', { count: 'exact', head: true }).eq('match_id', other.id);
+      if ((count ?? 0) > 0) return { status: 'already_saved', matchId: other.id };
+      const up = await db.from('matches').update(row).eq('id', other.id);
+      if (up.error) throw new HttpError(500, up.error.message);
+      matchId = other.id;
+    } else if (error) throw new HttpError(500, error.message);
+    else matchId = data.id;
     // Two devices (or a retry) can save the same bracket match at the same moment. Keep exactly one row:
     // every writer looks at all rows for this match and only the lowest id survives.
     if (match && ev) {
